@@ -25,3 +25,22 @@ def numba_hankel():
     from across.fastoperators import NumbaHankelOperator
 
     return NumbaHankelOperator
+
+
+def markov_parameters(A, B, C, n):
+    """First `n` Markov parameters C A^i B of a realization."""
+    out, X = [], B
+    for _ in range(n):
+        out.append(C @ X)
+        X = A @ X
+    return np.array(out)
+
+
+@pytest.fixture(scope="module", params=[(3, 2), (2, 3)], ids=["p>m", "p<m"])
+def system(request):
+    """Markov parameters and feedthrough of random stable MIMO systems with p > m and p < m."""
+    p, m = request.param
+    # odd length such that the Hankel matrix of the transposed data is the transposed Hankel matrix
+    h = lti_markov_parameters(10, p, m, 41, seed=1)
+    D = np.random.default_rng(1).standard_normal((p, m))
+    return h, D
