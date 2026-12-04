@@ -123,16 +123,20 @@ class RandomizedERA(ERA):
         `ir.cshape=(n_inputs, n_outputs)`.
     pad_zero : bool
         Whether to pad the impulse response with zeros before constructing the Hankel operator.
+    dtype : numpy.dtype
+        Data type of the Markov parameters for the fast Hankel operator.
+    power_iterations : int
+        Number of power iterations of the randomized SVD.
 
     """
 
-    def __init__(self, ir, pad_zero=False, dtype=np.float32):
+    def __init__(self, ir, pad_zero=False, dtype=np.float32, power_iterations=2):
         self.reductor = _NumbaRandomizedERAReductor(
             ir.time.T[1:].astype(dtype),
             sampling_time=1 / ir.sampling_rate,
             feedthrough=ir.time[..., 0].T,
             force_stability=pad_zero,
-            power_iterations=2,
+            power_iterations=power_iterations,
             rrf_args={
                 "block_size": 50,
                 "qr_method": "shifted_chol_qr",

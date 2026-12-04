@@ -67,6 +67,14 @@ def test_randomized_era(system, pad_zero):
     assert err <= 1.1 * err_ref + 1e-4 * np.linalg.norm(h)
 
 
+@pytest.mark.parametrize("power_iterations", [0, 1])
+def test_randomized_era_power_iterations(system, power_iterations):
+    h, D = system
+    model = RandomizedERA(_signal(h, D), power_iterations=power_iterations)
+    assert model.reductor.randomized_svd.power_iterations == power_iterations
+    assert model.reduce(6).A.shape == (6, 6)
+
+
 @pytest.mark.skipif(not MIRACLE_D1.exists(), reason="MIRACLE D1 data not available")
 @pytest.mark.parametrize("pad_zero", [False, True])
 def test_miracle(pad_zero):
