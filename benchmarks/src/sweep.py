@@ -52,6 +52,7 @@ PRESET_OPTIONS = {
     "sanity": {
         "datasets": ("miracle",),
         "scenarios": ("D1",),
+        "methods": DEFAULT_METHODS,
         "orders": (5, 10, 20),
         "threads": 2,
         "memory_budget": 4,
@@ -63,10 +64,11 @@ PRESET_OPTIONS = {
     "full": {
         "datasets": DEFAULT_DATASETS,
         "scenarios": None,
-        "orders": (10, 20, 50, 100, 200, 500, 1000, 2000),
+        "methods": tuple(name for name in DEFAULT_METHODS if name != "era"),  # no dense ERA reference
+        "orders": (10, 20, 50, 100, 200, 500, 1000, 2000),  # 10000 is opt-in via --orders
         "threads": 40,
         "memory_budget": 120,
-        "timeout": 4,
+        "timeout": 2,
         "max_sources": None,
         "max_receivers": None,
         "max_samples": None,
@@ -86,7 +88,7 @@ def parse_args(description):
     )
     parser.add_argument("--datasets", nargs="+", choices=tuple(DATASETS))
     parser.add_argument("--scenarios", nargs="+", help="scenarios to run (default: all of the data sets)")
-    parser.add_argument("--methods", nargs="+", choices=tuple(METHODS), default=DEFAULT_METHODS)
+    parser.add_argument("--methods", nargs="+", choices=tuple(METHODS))
     parser.add_argument("--orders", nargs="+", type=int)
     parser.add_argument("--threads", type=int)
     parser.add_argument("--memory-budget", type=float, help="in GB (1e9 bytes)")

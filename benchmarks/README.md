@@ -29,7 +29,7 @@ real results:
 | where | laptop/workstation, a few minutes | **only** the benchmark machine (40 cores, 120 GB) |
 | data | MIRACLE D1, 16 sources x 8 receivers x 256 samples | all MIRACLE and SRIRACHA scenarios, complete |
 | orders | 5, 10, 20 | 10, 20, 50, 100, 200, 500, 1000, 2000 |
-| threads, budget, timeout | 2, 4 GB, 6 min per run | 40, 120 GB, 4 h per run |
+| threads, budget, timeout | 2, 4 GB, 6 min per run | 40, 120 GB, 2 h per run; no dense ERA |
 | output | `generated/sanity/{data,figures}` | `generated/{data,figures}` |
 | make target | `make sanity` | `make plan`, `make results`, `make figures` |
 
