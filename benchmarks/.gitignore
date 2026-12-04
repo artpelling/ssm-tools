@@ -1,0 +1,10 @@
+# Generated artifacts
+/generated/
+
+*.png
+*.pdf
+*.eps
+*.svg
+
+/src/__pycache__/
+.venv/

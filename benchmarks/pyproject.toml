@@ -1,0 +1,40 @@
+[project]
+name = "across-benchmarks"
+version = "0.1.0"
+description = "Benchmarks of the ERA variants of across on the MIRACLE and SRIRACHA datasets."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "across",
+    "h5py",
+    "irdl>=1.0.0b4",
+    "matplotlib",
+    "psutil",
+]
+
+[project.scripts]
+compute-benchmarks = "src.sweep:main"
+compute-summary = "src.summary:main"
+plan-benchmarks = "src.sweep:plan"
+figures = "src.figures:main"
+
+[build-system]
+requires = ["uv-build>=0.11.17,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "src"
+module-root = ""
+
+[tool.uv]
+# same pyfar revision as the ssm-tools workspace
+override-dependencies = [
+    "pyfar @ git+https://github.com/pyfar/pyfar@6a365b807886a8636c1f4b9e001d4ca83d0c2471",
+]
+
+[tool.uv.sources]
+across = { path = "../packages/across", editable = true }
+
+[tool.ruff]
+extend = "../pyproject.toml"
+src = ["."]
