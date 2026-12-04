@@ -1,0 +1,172 @@
+# ERA benchmarks
+
+Benchmarks of the ERA variants of [`across`](../packages/across) on the MIRACLE and SRIRACHA data
+sets (downloaded with [`irdl`](https://artpelling.github.io/irdl/)):
+
+| Method | Variants |
+|--------|----------|
+| `era` | `ERA`, dense SVD of the Hankel matrix (only where it fits into memory) |
+| `rera-q{0,1,2}` | `RandomizedERA` with `q` power iterations (float32 Markov parameters) |
+| `gram`, `gram-ref` | `GramERA` without/with one refinement iteration |
+| `lanczos`, `lanczos-ref` | `LanczosERA` (block size 1) without/with refinement |
+| `nystrom-q{0,1,2}[-ref]` | `NystromERA` with `q` power iterations, oversampling 20, without/with refinement |
+| `gram-ref-stream`, `lanczos-ref-stream` | streaming refinement in 8 row blocks (not run by default) |
+
+The impulse responses of shape (sources, receivers, samples) are used with the **sources as
+inputs and the receivers as outputs**, i.e. the pyfar signals passed to `across` have
+`cshape == (n_sources, n_receivers)`. Use `--inputs receivers` for the transposed system.
+The first sample is the feedthrough, the remaining `N - 1` samples are the Markov parameters.
+Without zero padding (default, `--pad-zero` to change), the Hankel matrix of MIRACLE A1 has
+`64 * 512 = 32768` rows and `4096 * 512 = 2097152` columns.
+
+## Presets: sanity checks vs. full benchmarks
+
+There are two presets with **separate output directories**, so that quick checks never mix with
+real results:
+
+| | `sanity` (default) | `full` |
+|---|---|---|
+| where | laptop/workstation, a few minutes | **only** the benchmark machine (40 cores, 120 GB) |
+| data | MIRACLE D1, 16 sources x 8 receivers x 256 samples | all MIRACLE and SRIRACHA scenarios, complete |
+| orders | 5, 10, 20 | 10, 20, 50, 100, 200, 500, 1000, 2000 |
+| threads, budget, timeout | 2, 4 GB, 6 min per run | 40, 120 GB, 4 h per run |
+| output | `generated/sanity/{data,figures}` | `generated/{data,figures}` |
+| make target | `make sanity` | `make plan`, `make results`, `make figures` |
+
+All scripts default to the `sanity` preset; heavy configurations only run with an explicit
+`--preset full` (which `make plan/results/figures` pass). Options given explicitly override the
+values of the preset.
+
+### Sanity check (laptop)
+
+```sh
+cd benchmarks
+uv sync
+make sanity     # downloads MIRACLE D1 with irdl, or use a local provider file:
+make sanity SWEEP_ARGS="--h5 /path/to/MIRACLE/provider/D1.h5"
+```
+
+This runs all 14 methods at orders 5, 10, 20 on the tiny subset (42 runs of a few seconds each),
+prints the summary table and writes `generated/sanity/figures/*.pdf`.
+
+### Full benchmarks (benchmark machine only)
+
+```sh
+cd benchmarks
+uv sync
+export IRDL_CACHE_DIR=/path/to/large/disk/irdl   # or pass --cache-dir; SRIRACHA files are 4.5-8.9 GB each
+make plan        # list all configurations with predicted memory and run time (downloads the data)
+make results     # run the sweep (resumable) and write generated/data/summary.csv
+make figures     # generated/figures/{runtime,memory,ir-error,sv-error}.pdf
+```
+
+`make results` calls `uv run compute-benchmarks --preset full` followed by
+`uv run compute-summary --preset full`. Further arguments of the sweep are passed with
+`SWEEP_ARGS`, e.g.
+
+```sh
+make results SWEEP_ARGS="--datasets miracle --scenarios D1 A1 --methods gram lanczos nystrom-q1 --orders 10 100 1000"
+```
+
+or run the scripts directly (the sweep touches `generated/data/runs/.complete`, so a following
+`make figures` updates the summary):
+
+```sh
+uv run compute-benchmarks --preset full --datasets sriracha --scenarios SR1-D
+uv run compute-summary --preset full
+uv run figures --preset full --no-show
+```
+
+Options (`uv run compute-benchmarks --help`):
+
+- `--preset {sanity,full}`: see above.
+- `--datasets`, `--scenarios`, `--methods`, `--orders`: selection; the full preset runs all
+  MIRACLE (D1, A1, A2, R2) and SRIRACHA (SR1-D, SR2-D, SRA1-D, SRA2-D) scenarios, both presets
+  run all methods except the streaming ones. `--datasets fabian` (FABIAN
+  HRTFs, 11950 directions x 2 ears) is a small data set for a quick check.
+- `--threads`: sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
+  `NUMBA_NUM_THREADS`, ... in the environment of each worker process.
+- `--memory-budget` (GB, 1e9 bytes), `--timeout` (hours per run).
+- `--pad-zero`, `--inputs {sources,receivers}`, `--dtype {float32,float64}` (Markov parameters
+  of the fast methods; default: float32 for `RandomizedERA`, float64 otherwise).
+- `--max-sources`, `--max-receivers`, `--max-samples`: evenly spaced subsets of sources and
+  receivers and leading samples, e.g. for smoke tests or for a problem size where dense ERA fits.
+- `--h5 FILE`: read a local provider HDF5 (`data/impulse_response`) or SOFA file (`Data.IR`)
+  instead of downloading with irdl.
+- `--cache-dir`: irdl cache directory (default `IRDL_CACHE_DIR` or irdl's default).
+- `--retry-failed`: run configurations again that failed before.
+
+### Runner and guards
+
+Every (case, method, order) runs in a fresh worker process (`src/run.py`), so that the peak memory
+of each run is isolated, with the configured number of threads. Before the sweep, a worker
+compiles the numba kernels into numba's cache, and each worker loads them before the timed parts.
+
+1. **Cost model** (`src/cost_model.py`): configurations whose predicted peak memory exceeds the
+   budget are skipped (and so are the larger orders of the method). The model and its
+   assumptions are documented in the module. Dense ERA needs the full `ps x ms` Hankel matrix
+   (and a copy, the singular vectors and the `gesdd` workspace), the Gram family stores
+   `min(ms, ps)^2` (dense) or short-side vectors (Lanczos, Nyström), `RandomizedERA` stores
+   `q + 2` bases of the long side and the refinement needs a long-side basis.
+2. **Watchdog** (`src/sweep.py`): the resident memory of the worker is sampled every 0.5 s with
+   psutil. The worker is killed if it exceeds the budget or if less than 2 GB of system memory
+   remain available (status `oom`), or if it exceeds the time limit (status `timeout`). Workers
+   killed by the kernel are recorded as `killed`, exceptions as `error` (with traceback).
+   After a failure, the larger orders of the same method and case are skipped.
+
+The prediction is stored with every result (`predicted`), so the model can be checked against
+the measured peak memory (`peak_rss`, `watchdog.peak_rss`) in `summary.csv` (`predicted_gb`,
+`peak_rss_gb`).
+
+### Resuming
+
+Each run writes `generated/data/runs/<case>/<method>/order-<order>.json` (and a `.log` with the
+pyMOR log; `generated/sanity/data/runs/...` for the sanity preset). Existing results are not recomputed, so an interrupted sweep is resumed by starting it
+again. Delete a result file (or the directory of a case or method) to recompute it, or use
+`--retry-failed` to rerun failed configurations. `make clean` removes the full summary and
+figures and all sanity outputs, but keeps the full run results; `make distclean` removes
+everything.
+
+### Expected memory and run times
+
+`make plan` prints the prediction of the cost model for each configuration. For the full MIRACLE
+scenarios (no zero padding, default dtypes) it predicts (memory, run time in minutes; the run
+times are crude guesses assuming 300 GFLOP/s for dense linear algebra and 30 GFLOP/s for the FFT
+based Hankel products):
+
+| method | D1 (1089 x 64 x 1024), r = 100 | r = 1000 | r = 2000 | A1/A2/R2 (4096 x 64 x 1024), r = 100 | r = 1000 | r = 2000 |
+|---|---|---|---|---|---|---|
+| `era` | 485 GB (skipped) | | | 1.7 TB (skipped) | | |
+| `rera-q2` | 5 GB, 1 min | 18 GB, 8 min | 32 GB, 18 min | 15 GB, 3 min | 61 GB, 32 min | 112 GB, 66 min |
+| `gram` | 22 GB, 3 min | 23 GB, 3 min | 24 GB, 3 min | 32 GB, 3 min | 32 GB, 3 min | 33 GB, 3 min |
+| `gram-ref` | 23 GB, 3 min | 25 GB, 7 min | 44 GB, 11 min | 36 GB, 5 min | 86 GB, 17 min | 154 GB (skipped) |
+| `lanczos` | 6 GB, 1 min | 7 GB, 9 min | 9 GB, 19 min | 17 GB, 3 min | 18 GB, 35 min | 20 GB, 70 min |
+| `lanczos-ref` | 8 GB, 1 min | 25 GB, 13 min | 44 GB, 27 min | 24 GB, 5 min | 86 GB, 49 min | 154 GB (skipped) |
+| `nystrom-q2` | 8 GB, 1 min | 27 GB, 7 min | 47 GB, 14 min | 25 GB, 3 min | 88 GB, 27 min | 157 GB (skipped) |
+
+The dense Gramian eigensolver (`gram`, size 32768) is likely slower than predicted, since the
+tridiagonal reduction is memory bound. Nyström applies the Gramian to all test vectors at once,
+so its memory grows with `long x r`, like the refinement. For an ERA reference that fits into the
+budget, run a subset, e.g. `--scenarios D1 --max-sources 256 --max-receivers 32` (Hankel matrix
+16384 x 131072). The SRIRACHA shapes are read from the files; check them with `make plan`.
+
+## Recorded quantities
+
+Per run (JSON): status, wall times of loading, setup (wrapper construction), reduce and error
+evaluation, exclusive times of the phases of `reduce` (dense SVD, range finder, projected SVD,
+Gramian assembly, eigensolver, Hankel products, refinement, realization; measured by wrapping
+the corresponding methods), peak RSS (after setup, after reduce, overall; and the watchdog's
+sample), the computed Hankel singular values, the relative error
+`||h - h_rom||_F / ||h||_F` over all channels and samples (computed in chunks of outputs, reading
+the data again from the file), the spectral radius of `A`, the predicted cost, and hardware and
+thread information.
+
+`compute-summary` writes `generated/data/summary.csv` (one row per run) and
+`generated/data/sv-errors.npz` and prints a table per case. Singular values are compared with
+the reference of each case: `era` if it ran, otherwise `gram-ref`, `lanczos-ref`, `gram` or
+`lanczos` (largest successful order).
+
+## Figures
+
+The figures use serif fonts without LaTeX by default; set `BENCHMARK_USETEX=1` to render text
+with LaTeX (requires `cm-super`).
