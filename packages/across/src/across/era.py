@@ -5,6 +5,8 @@ from pymor.core.defaults import set_defaults
 from pymor.reductors.era import ERAReductor
 from pymor.reductors.era import RandomizedERAReductor as pyMORRandomizedERAReductor
 
+from across.pymor.reductors.era import GramERAReductor, LanczosERAReductor, NystromERAReductor
+
 set_defaults({"pymor.bindings.scipy.svd_lapack_driver.driver": "gesdd"})
 
 
@@ -137,4 +139,167 @@ class RandomizedERA(ERA):
                 "error_estimator": "loo",
                 "qr_opts": {"orth_tol": 1e-6, "maxiter": 10},
             },
+        )
+
+
+class GramERA(ERA):
+    """Gramian-based Eigensystem Realization Algorithm (ERA).
+
+    Wraps :class:`across.pymor.reductors.era.GramERAReductor`, which computes the singular values
+    and vectors of the Hankel matrix from the dense eigendecomposition of the smaller of its
+    Gramians and constructs the realization from one side only. Singular values below about 1e-8
+    times the largest singular value are inaccurate, unless refinement is used.
+
+    Parameters
+    ----------
+    ir : pyfar.Signal
+        The impulse response to be reduced. Must be a `pyfar.Signal` with `cdim=2`, where
+        `ir.cshape=(n_inputs, n_outputs)`.
+    pad_zero : bool
+        Whether to pad the impulse response with zeros before constructing the Hankel operator.
+    refine : int
+        Number of subspace iterations through the Hankel operator to refine the singular values
+        and vectors. Defaults to 0 (no refinement).
+    side : str
+        Which Gramian to use, `'right'` (inputs), `'left'` (outputs) or `'auto'` (smaller one).
+    num_left : int or None
+        Number of left (output) directions for tangential projection.
+    num_right: int or None
+        Number of right (input) directions for tangential projection.
+    dtype : numpy.dtype
+        Data type of the Markov parameters for the fast Hankel operator.
+
+    """
+
+    _reductor_class = GramERAReductor
+
+    def __init__(self, ir, pad_zero=False, refine=0, side="auto", num_left=None, num_right=None, dtype=np.float64):
+        self._init_reductor(ir, pad_zero, refine, side, num_left, num_right, dtype)
+
+    def _init_reductor(self, ir, pad_zero, refine, side, num_left, num_right, dtype, **kwargs):
+        from across.fastoperators import NumbaHankelOperator
+
+        self.reductor = self._reductor_class(
+            ir.time.T[1:].astype(dtype),
+            sampling_time=1 / ir.sampling_rate,
+            feedthrough=ir.time[..., 0].T,
+            force_stability=pad_zero,
+            side=side,
+            num_left=num_left,
+            num_right=num_right,
+            hankel_operator_class=NumbaHankelOperator,
+            refinement_iterations=refine,
+            **kwargs,
+        )
+
+    def reduce(self, order):
+        """Reduce the impulse response to a state-space model of given order.
+
+        Parameters
+        ----------
+        order : int
+            The desired order of the reduced model.
+
+        Returns
+        -------
+        sys : pyfar.StateSpaceModel
+            The reduced order state-space model.
+        """
+        return StateSpaceModel(*self.reductor.reduce(order).to_matrices()[:4], 1 / self.reductor.sampling_time)
+
+
+class LanczosERA(GramERA):
+    """Lanczos-based Eigensystem Realization Algorithm (ERA).
+
+    Wraps :class:`across.pymor.reductors.era.LanczosERAReductor`, which computes the dominant
+    singular values and vectors of the Hankel matrix matrix-free with the Lanczos method for the
+    smaller of its Gramians, using numba accelerated Hankel matrix-vector products.
+
+    Parameters
+    ----------
+    ir : pyfar.Signal
+        The impulse response to be reduced. Must be a `pyfar.Signal` with `cdim=2`, where
+        `ir.cshape=(n_inputs, n_outputs)`.
+    pad_zero : bool
+        Whether to pad the impulse response with zeros before constructing the Hankel operator.
+    refine : int
+        Number of subspace iterations through the Hankel operator to refine the singular values
+        and vectors. Defaults to 0 (no refinement).
+    side : str
+        Which Gramian to use, `'right'` (inputs), `'left'` (outputs) or `'auto'` (smaller one).
+    num_left : int or None
+        Number of left (output) directions for tangential projection.
+    num_right: int or None
+        Number of right (input) directions for tangential projection.
+    dtype : numpy.dtype
+        Data type of the Markov parameters for the fast Hankel operator.
+    block_size : int
+        Number of vectors to which the Gramian is applied at once by the Lanczos method.
+
+    """
+
+    _reductor_class = LanczosERAReductor
+
+    def __init__(
+        self, ir, pad_zero=False, refine=0, side="auto", num_left=None, num_right=None, dtype=np.float64, block_size=1
+    ):
+        self._init_reductor(ir, pad_zero, refine, side, num_left, num_right, dtype, block_size=block_size)
+
+
+class NystromERA(GramERA):
+    """Nyström-based randomized Eigensystem Realization Algorithm (ERA).
+
+    Wraps :class:`across.pymor.reductors.era.NystromERAReductor`, which computes the dominant
+    singular values and vectors of the Hankel matrix with the randomized Nyström approximation
+    of the smaller of its Gramians, using numba accelerated Hankel matrix-vector products.
+
+    Parameters
+    ----------
+    ir : pyfar.Signal
+        The impulse response to be reduced. Must be a `pyfar.Signal` with `cdim=2`, where
+        `ir.cshape=(n_inputs, n_outputs)`.
+    pad_zero : bool
+        Whether to pad the impulse response with zeros before constructing the Hankel operator.
+    refine : int
+        Number of subspace iterations through the Hankel operator to refine the singular values
+        and vectors. Defaults to 0 (no refinement).
+    side : str
+        Which Gramian to use, `'right'` (inputs), `'left'` (outputs) or `'auto'` (smaller one).
+    num_left : int or None
+        Number of left (output) directions for tangential projection.
+    num_right: int or None
+        Number of right (input) directions for tangential projection.
+    dtype : numpy.dtype
+        Data type of the Markov parameters for the fast Hankel operator.
+    power_iterations : int
+        Number of power iterations of the Nyström approximation.
+    oversampling : int
+        Number of additional random test vectors of the Nyström approximation.
+
+    """
+
+    _reductor_class = NystromERAReductor
+
+    def __init__(
+        self,
+        ir,
+        pad_zero=False,
+        refine=0,
+        side="auto",
+        num_left=None,
+        num_right=None,
+        dtype=np.float64,
+        power_iterations=2,
+        oversampling=20,
+    ):
+        self._init_reductor(
+            ir,
+            pad_zero,
+            refine,
+            side,
+            num_left,
+            num_right,
+            dtype,
+            power_iterations=power_iterations,
+            oversampling=oversampling,
         )

@@ -35,6 +35,22 @@ era = RandomizedERA(ir)
 ssm = era.reduce(50)
 ```
 
+Gramian-based variants compute the singular values and vectors of the Hankel matrix from the
+smaller of its Gramians (inputs or outputs side) and never form the singular vectors of the larger
+side:
+
+```python
+from across import GramERA, LanczosERA, NystromERA
+
+ssm = GramERA(ir).reduce(50)  # dense eigendecomposition of the Gramian
+ssm = LanczosERA(ir).reduce(50)  # matrix-free Lanczos method
+ssm = NystromERA(ir).reduce(50)  # randomized Nyström approximation
+```
+
+Gramians only resolve singular values down to about `1e-8` times the largest one. Use, e.g.,
+`GramERA(ir, refine=1)` to refine the singular values and vectors by a subspace iteration with the
+Hankel matrix. The underlying pyMOR reductors are available in `across.pymor.reductors.era`.
+
 ## References
 
 - [Pelling et al., MSSP 2025](https://doi.org/10.1016/j.ymssp.2025.113613)
