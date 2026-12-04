@@ -141,6 +141,21 @@ class RandomizedERA(ERA):
             },
         )
 
+    def reduce(self, order):
+        """Reduce the impulse response to a state-space model of given order.
+
+        Parameters
+        ----------
+        order : int
+            The desired order of the reduced model.
+
+        Returns
+        -------
+        sys : pyfar.StateSpaceModel
+            The reduced order state-space model.
+        """
+        return StateSpaceModel(*self.reductor.reduce(order).to_matrices()[:4], 1 / self.reductor.sampling_time)
+
 
 class GramERA(ERA):
     """Gramian-based Eigensystem Realization Algorithm (ERA).

@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pyfar as pf
 import pytest
-from across import ERA, GramERA, LanczosERA, NystromERA
+from across import ERA, GramERA, LanczosERA, NystromERA, RandomizedERA
 from conftest import markov_parameters
 from pyfar.classes.filter import StateSpaceModel
 from pymor.core.logger import set_log_levels
@@ -50,6 +50,21 @@ def test_wrappers(system, wrapper, pad_zero, refine):
             assert np.linalg.norm(mp - mp_ref) <= 1e-2 * np.linalg.norm(mp_ref - h)
     model = wrapper(ir, pad_zero=pad_zero, refine=refine, num_left=p - 1, num_right=m - 1)
     assert model.reduce(4).A.shape == (4, 4)
+
+
+@pytest.mark.parametrize("pad_zero", [False, True])
+def test_randomized_era(system, pad_zero):
+    h, D = system
+    n = h.shape[0]
+    ir = _signal(h, D)
+    ssm_ref = ERA(ir, pad_zero=pad_zero).reduce(8)
+    ssm = RandomizedERA(ir, pad_zero=pad_zero).reduce(8)
+    assert isinstance(ssm, StateSpaceModel)
+    assert ssm.A.shape == (8, 8)
+    assert np.allclose(ssm.D, D)
+    err = np.linalg.norm(markov_parameters(ssm.A, ssm.B, ssm.C, n) - h)
+    err_ref = np.linalg.norm(markov_parameters(ssm_ref.A, ssm_ref.B, ssm_ref.C, n) - h)
+    assert err <= 1.1 * err_ref + 1e-4 * np.linalg.norm(h)
 
 
 @pytest.mark.skipif(not MIRACLE_D1.exists(), reason="MIRACLE D1 data not available")
