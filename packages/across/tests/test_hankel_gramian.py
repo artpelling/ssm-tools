@@ -142,10 +142,48 @@ def test_numba_hankel(numba_hankel, force_stability):
     assert isinstance(H, numba_hankel)
     for side in ("right", "left"):
         G = HankelGramianOperator(H, side=side)
-        assert isinstance(G._hankel_adjoint, numba_hankel)
+        assert G._hankel_adjoint is None
+        assert isinstance(G.hankel_adjoint, numba_hankel)
         ref = _dense_gramian(markov_hankel_operator(h, force_stability=force_stability), side)
         assert np.abs(G.gramian_matrix() - ref).max() <= 1e-14 * np.abs(ref).max()
         U = G.source.random(3)
         assert np.abs(G.apply(U).to_numpy() - ref @ U.to_numpy()).max() <= 1e-13 * np.abs(ref).max()
     B = hankel_row_blocks(H, 2, split="outputs")
     assert all(isinstance(op, numba_hankel) for op in B.blocks[:, 0])
+
+
+@pytest.mark.parametrize("side", ["right", "left"])
+def test_blockwise_application_memory(side):
+    import tracemalloc
+
+    # long side: 32 * 256 = 8192 rows, short side: 2 * 32 = 64
+    h = _data(64, 256, 2)
+    if side == "left":
+        h = h.transpose(0, 2, 1)
+    H = markov_hankel_operator(h, force_stability=False)
+    long_dim = max(H.range.dim, H.source.dim)
+    U = HankelGramianOperator(H, side=side).source.random(64)
+
+    def peak(block_size):
+        G = HankelGramianOperator(H, side=side, block_size=block_size)
+        G.apply(U[:1])  # build the adjoint and the circulants
+        tracemalloc.start()
+        G.apply(U)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return peak
+
+    peak_unblocked, peak_blocked = peak(64), peak(8)
+    # temporaries of the long side are bounded by a few blocks of 8 vectors
+    assert peak_blocked <= 8 * long_dim * 8 * 8
+    assert peak_blocked <= peak_unblocked / 3
+
+
+def test_numba_hankel_complex(numba_hankel):
+    h = _data(9, 3, 2, iscomplex=True)
+    H = markov_hankel_operator(h, force_stability=False, operator_class=numba_hankel)
+    M = to_matrix(markov_hankel_operator(h, force_stability=False))
+    U = H.source.random(3) + 1j * H.source.random(3)
+    assert np.abs(H.apply(U).to_numpy() - M @ U.to_numpy()).max() <= 1e-13 * np.abs(M).max()
+    G = HankelGramianOperator(H)
+    assert np.abs(G.apply(U).to_numpy() - M.conj().T @ M @ U.to_numpy()).max() <= 1e-13 * np.abs(M).max() ** 2

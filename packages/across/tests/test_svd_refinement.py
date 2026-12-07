@@ -95,7 +95,7 @@ def test_matrix_free_gram_methods(spread_hankel, method):
     H, s_ex = spread_hankel
     G = HankelGramianOperator(H)
     if method == "lanczos":
-        _, V0 = lanczos(G, k=R + OVERSAMPLING, ncv=40)
+        _, V0 = lanczos(G, k=R + OVERSAMPLING, l=40)
     else:
         _, V0 = randomized_nystrom(G, R + OVERSAMPLING, oversampling=10, power_iterations=1)
     s, _ = refine_svd(H, V0)

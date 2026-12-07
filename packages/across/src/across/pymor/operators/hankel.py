@@ -11,8 +11,11 @@ to extract their first block row and column.
 import numpy as np
 from pymor.core.cache import CacheableObject, cached
 from pymor.operators.block import BlockColumnOperator
+from pymor.operators.constructions import ConcatenationOperator
 from pymor.operators.interface import Operator
 from pymor.operators.numpy import NumpyHankelOperator
+
+from across.pymor.tools.blocking import apply_blockwise
 
 
 def markov_hankel_operator(data, force_stability=True, operator_class=None):
@@ -143,8 +146,11 @@ class HankelGramianOperator(Operator, CacheableObject):
 
     The operator is applied matrix-free as :math:`H^H (H U)` or :math:`H (H^H U)` using the
     `apply` methods of `hankel` and its adjoint (FFT-based for |NumpyHankelOperator| and
-    :class:`~across.fastoperators.NumbaHankelOperator`). The adjoint Hankel operator is built only
-    once.
+    :class:`~across.fastoperators.NumbaHankelOperator`). The adjoint Hankel operator is built
+    lazily on first use and only once (see :attr:`hankel_adjoint`). The operator is applied to
+    blocks of at most `block_size` vectors at once (see
+    :func:`~across.pymor.tools.blocking.apply_blockwise`), so that the temporaries of the FFT-based
+    Hankel applications on the larger side are bounded by a few times `block_size` vectors.
 
     Additionally, the dense Gramian matrix can be assembled exactly (up to rounding) with
     :math:`\mathcal{O}(l^2 m^2 p)` operations and :math:`\mathcal{O}(l^2 m^2)` memory without
@@ -163,6 +169,9 @@ class HankelGramianOperator(Operator, CacheableObject):
         - `'left'`: :math:`G = H H^H` acting on `hankel.range`,
         - `'auto'`: the smaller of both Gramians (`'right'` if
           `hankel.source.dim <= hankel.range.dim`).
+    block_size
+        Maximum number of vectors to which the Hankel operators are applied at once. If `None`,
+        the default of :func:`~across.pymor.tools.blocking.block_slices` is used.
     name
         Name of the operator.
     """
@@ -170,26 +179,36 @@ class HankelGramianOperator(Operator, CacheableObject):
     cache_region = "memory"
     linear = True
 
-    def __init__(self, hankel, side="right", name=None):
+    def __init__(self, hankel, side="right", block_size=None, name=None):
         assert isinstance(hankel, NumpyHankelOperator)
         assert side in ("right", "left", "auto")
+        assert block_size is None or block_size >= 1
         if side == "auto":
             side = "right" if hankel.source.dim <= hankel.range.dim else "left"
         name = name or f"{hankel.name}_gramian_{side}"
         self.__auto_init(locals())
         self.source = self.range = hankel.source if side == "right" else hankel.range
-        self._hankel_adjoint = hankel.H
+        self._hankel_adjoint = self._product = None
 
     @property
     def H(self):
         return self
 
+    @property
+    def hankel_adjoint(self):
+        """The adjoint Hankel operator `hankel.H` (built on first access)."""
+        if self._hankel_adjoint is None:
+            self._hankel_adjoint = self.hankel.H
+        return self._hankel_adjoint
+
     def apply(self, U, mu=None):
         assert U in self.source
-        if self.side == "right":
-            return self._hankel_adjoint.apply(self.hankel.apply(U))
-        else:
-            return self.hankel.apply(self._hankel_adjoint.apply(U))
+        if self._product is None:
+            if self.side == "right":
+                self._product = ConcatenationOperator((self.hankel_adjoint, self.hankel))
+            else:
+                self._product = ConcatenationOperator((self.hankel, self.hankel_adjoint))
+        return apply_blockwise(self._product, U, block_size=self.block_size)
 
     def apply_adjoint(self, V, mu=None):
         return self.apply(V, mu=mu)
@@ -202,7 +221,6 @@ class HankelGramianOperator(Operator, CacheableObject):
         """Return the dense Gramian as a |VectorArray| (see :meth:`gramian_matrix`)."""
         return self.source.make_array(self.gramian_matrix())
 
-    @cached
     def gramian_matrix(self):
         r"""Assemble the dense Gramian matrix without forming the Hankel matrix.
 
@@ -227,6 +245,7 @@ class HankelGramianOperator(Operator, CacheableObject):
 
         The computation is performed in double precision with :math:`\mathcal{O}(l^2 m^2 p)`
         operations (:math:`\mathcal{O}(l k m^2 p)` for the last block row, if not zero-padded).
+        The result is not cached, since it may be large.
 
         Returns
         -------
