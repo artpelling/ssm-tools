@@ -81,7 +81,8 @@ def lanczos(
         |VectorArray| of initial vectors for the Lanczos iteration. If not `None`, the block size is
         `len(b)`. Defaults to `block_size` random vectors. Ignored if `state` is given.
     l
-        Maximum size of the Lanczos basis. Default is `max(2*k + block_size, 20)`. If
+        Maximum size of the Lanczos basis. Default is `max(2*k + 4*block_size, 20)`, such that
+        each restart cycle extends the basis by several blocks also for small `k`. If
         `l < k + block_size`, a warning is logged and `l` is increased to `k + block_size`.
         `l` is decreased to `A.source.dim - block_size` if necessary.
     maxiter
@@ -129,7 +130,7 @@ def lanczos(
     n = A.source.dim
     assert k <= n
     if l is None:
-        l = max(2 * k + block_size, 20)
+        l = max(2 * k + 4 * block_size, 20)
     elif l < k + block_size:
         logger.warning(f"Increasing l={l} to k + block_size = {k + block_size}.")
         l = k + block_size

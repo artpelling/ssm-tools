@@ -130,4 +130,4 @@ def test_warm_start(block_size):
     for k, l in ((10, None), (12, 20)):
         w, V, state = lanczos(G, k=k, l=l, state=state, return_state=True)
         _check(Gd, w, V, ref, k, 1e-13 * ref[0])
-        assert len(state["V"]) <= (l or 2 * k + block_size)
+        assert len(state["V"]) <= (l or max(2 * k + 4 * block_size, 20))
