@@ -63,7 +63,7 @@ PRESET_OPTIONS = {
     },
     "full": {
         "datasets": DEFAULT_DATASETS,
-        "scenarios": ("A1", "SR1-D"),
+        "scenarios": ("D1", "A1", "SR1-D"),
         "methods": FULL_METHODS,  # no dense ERA reference; refinements last
         "orders": (10, 20, 50, 100, 200, 500, 1000, 2000),  # 10000 is opt-in via --orders
         "threads": 40,
@@ -213,9 +213,9 @@ def sweep(args, dry_run=False):
         r_max = max_order(m, p, n_samples, args.pad_zero)
         print(f"# {case}: {path}, {m} inputs, {p} outputs, {n_samples} samples, max order {r_max}")
         selected.append((dataset, scenario, path, case, m, p, n_samples, r_max))
-    # method-major: all cases of one method before the next method (in the order of --methods)
-    for method in args.methods:
-        for dataset, scenario, path, case, m, p, n_samples, r_max in selected:
+    # case-major (cases in the order of DATASETS), methods in the order of --methods
+    for dataset, scenario, path, case, m, p, n_samples, r_max in selected:
+        for method in args.methods:
             stop = None
             for order in orders:
                 if order > r_max:
