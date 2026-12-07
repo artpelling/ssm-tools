@@ -44,10 +44,19 @@ class NumbaCirculantOperator(NumpyCirculantOperator):
             x = vec[j::m]
             X = fft(x, axis=0)
             for i in range(p):
-                Y = X * C[:, i, j].reshape(-1, 1)
+                Y = X * C[j, i].reshape(-1, 1)
                 Y = ifft(Y, axis=0, overwrite_x=True)
                 y[i::p] += Y[: d // p]
         return y
+
+    def _transposed_circulant(self, dtype):
+        # the transposed circulant is cached per dtype (the untransposed one is not stored)
+        cache = self.__dict__.setdefault("_transposed_circulant_cache", {})
+        dtype = np.dtype(dtype)
+        if dtype not in cache:
+            C = rfft(self._arr, axis=0) if np.isrealobj(self._arr) else fft(self._arr, axis=0)
+            cache[dtype] = np.ascontiguousarray(C.T, dtype=dtype)
+        return cache[dtype]
 
     def _circular_matvec(self, vec, output_dim=None):
         n, p, m = self._arr.shape
@@ -60,12 +69,15 @@ class NumbaCirculantOperator(NumpyCirculantOperator):
         isreal = np.isrealobj(self._arr) and np.isrealobj(vec)
         ismixed = np.isrealobj(self._arr) and np.iscomplexobj(vec)
 
-        C = self._circulant()
+        dtype = np.promote_types(self._arr.dtype, vec.dtype)
+        cdtype = np.complex64 if dtype == np.float32 else np.complex128
         if ismixed:
+            C = self._circulant()
             l = s // m - C.shape[0] + 1
             C = np.concatenate([C, C[1:l].conj()[::-1]])
-        dtype = np.promote_types(self._arr.dtype, vec.dtype)
-        C = np.ascontiguousarray(C.T, dtype=np.complex64 if dtype == np.float32 else np.complex128)
+            C = np.ascontiguousarray(C.T, dtype=cdtype)
+        else:
+            C = self._transposed_circulant(cdtype)
         y = np.zeros((d, k), dtype=dtype, order=order)
         return self._real_ops(m, p, n, d, vec, y, C) if isreal else self._complex_ops(m, p, n, d, vec, y, C)
 
