@@ -49,7 +49,12 @@ ssm = NystromERA(ir).reduce(50)  # randomized Nyström approximation
 
 Gramians only resolve singular values down to about `1e-8` times the largest one. Use, e.g.,
 `GramERA(ir, refine=1)` to refine the singular values and vectors by a subspace iteration with the
-Hankel matrix. The underlying pyMOR reductors are available in `across.pymor.reductors.era`.
+Hankel matrix. For large problems, the refinement automatically processes groups of outputs one at
+a time (`refinement_method='streaming'`) to bound its memory, see `refinement_method`,
+`refinement_blocks` and `refinement_memory`. The underlying pyMOR reductors are available in
+`across.pymor.reductors.era`. `dtype=np.float32` halves the memory of the Hankel operator but
+perturbs it at single precision and does not speed up the computations; refinement and realization
+always use double precision.
 
 ## References
 

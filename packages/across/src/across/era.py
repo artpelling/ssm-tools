@@ -186,14 +186,56 @@ class GramERA(ERA):
     num_right: int or None
         Number of right (input) directions for tangential projection.
     dtype : numpy.dtype
-        Data type of the Markov parameters for the fast Hankel operator.
+        Data type of the Markov parameters for the fast Hankel operator. `numpy.float32` halves
+        the memory of the Hankel operator, but perturbs it by about 1e-7 relative to its norm
+        and does not speed up the computations. Refinement and realization always use double
+        precision.
+    realization : str
+        `'era'` (default) for the realization of ERA (also with the right Gramian) or `'shift'`
+        for the realization from the shift equations of the right singular vectors (only
+        differs for `side='right'`).
+    refinement_method : str
+        `'auto'` (default), `'standard'` or `'streaming'`. `'streaming'` processes groups of
+        outputs of the Hankel operator one at a time and never stores a basis of the larger side.
+        `'auto'` uses `'standard'` if its basis fits into `refinement_memory`.
+    refinement_blocks : int or None
+        Number of output groups for `refinement_method='streaming'`. If `None`, chosen according to
+        `refinement_memory`.
+    refinement_memory : int or None
+        Memory budget in bytes for vectors of the larger side in the refinement. If `None`, the
+        default of :class:`across.pymor.reductors.era.GramERAReductorBase` (2 GiB) is used.
 
     """
 
     _reductor_class = GramERAReductor
 
-    def __init__(self, ir, pad_zero=False, refine=0, side="auto", num_left=None, num_right=None, dtype=np.float64):
-        self._init_reductor(ir, pad_zero, refine, side, num_left, num_right, dtype)
+    def __init__(
+        self,
+        ir,
+        pad_zero=False,
+        refine=0,
+        side="auto",
+        num_left=None,
+        num_right=None,
+        dtype=np.float64,
+        realization="era",
+        refinement_method="auto",
+        refinement_blocks=None,
+        refinement_memory=None,
+    ):
+        self._init_reductor(
+            ir,
+            pad_zero,
+            refine,
+            side,
+            num_left,
+            num_right,
+            dtype,
+            realization=realization,
+            refinement_method=refinement_method,
+            refinement_blocks=refinement_blocks,
+            refinement_memory=refinement_memory,
+        )
 
     def _init_reductor(self, ir, pad_zero, refine, side, num_left, num_right, dtype, **kwargs):
         from across.fastoperators import NumbaHankelOperator
@@ -211,20 +253,23 @@ class GramERA(ERA):
             **kwargs,
         )
 
-    def reduce(self, order):
+    def reduce(self, order=None, tol=None):
         """Reduce the impulse response to a state-space model of given order.
 
         Parameters
         ----------
-        order : int
-            The desired order of the reduced model.
+        order : int or None
+            The desired order of the reduced model (maximum order if `tol` is given). Orders
+            beyond the numerical rank of the Hankel matrix are reduced with a warning.
+        tol : float or None
+            Tolerance for the error bound of the reduced model (only supported by `GramERA`).
 
         Returns
         -------
         sys : pyfar.StateSpaceModel
             The reduced order state-space model.
         """
-        return StateSpaceModel(*self.reductor.reduce(order).to_matrices()[:4], 1 / self.reductor.sampling_time)
+        return StateSpaceModel(*self.reductor.reduce(order, tol=tol).to_matrices()[:4], 1 / self.reductor.sampling_time)
 
 
 class LanczosERA(GramERA):
@@ -251,7 +296,24 @@ class LanczosERA(GramERA):
     num_right: int or None
         Number of right (input) directions for tangential projection.
     dtype : numpy.dtype
-        Data type of the Markov parameters for the fast Hankel operator.
+        Data type of the Markov parameters for the fast Hankel operator. `numpy.float32` halves
+        the memory of the Hankel operator, but perturbs it by about 1e-7 relative to its norm
+        and does not speed up the computations. Refinement and realization always use double
+        precision.
+    realization : str
+        `'era'` (default) for the realization of ERA (also with the right Gramian) or `'shift'`
+        for the realization from the shift equations of the right singular vectors (only
+        differs for `side='right'`).
+    refinement_method : str
+        `'auto'` (default), `'standard'` or `'streaming'`. `'streaming'` processes groups of
+        outputs of the Hankel operator one at a time and never stores a basis of the larger side.
+        `'auto'` uses `'standard'` if its basis fits into `refinement_memory`.
+    refinement_blocks : int or None
+        Number of output groups for `refinement_method='streaming'`. If `None`, chosen according to
+        `refinement_memory`.
+    refinement_memory : int or None
+        Memory budget in bytes for vectors of the larger side in the refinement. If `None`, the
+        default of :class:`across.pymor.reductors.era.GramERAReductorBase` (2 GiB) is used.
     block_size : int
         Number of vectors to which the Gramian is applied at once by the Lanczos method.
 
@@ -260,9 +322,34 @@ class LanczosERA(GramERA):
     _reductor_class = LanczosERAReductor
 
     def __init__(
-        self, ir, pad_zero=False, refine=0, side="auto", num_left=None, num_right=None, dtype=np.float64, block_size=1
+        self,
+        ir,
+        pad_zero=False,
+        refine=0,
+        side="auto",
+        num_left=None,
+        num_right=None,
+        dtype=np.float64,
+        realization="era",
+        refinement_method="auto",
+        refinement_blocks=None,
+        refinement_memory=None,
+        block_size=16,
     ):
-        self._init_reductor(ir, pad_zero, refine, side, num_left, num_right, dtype, block_size=block_size)
+        self._init_reductor(
+            ir,
+            pad_zero,
+            refine,
+            side,
+            num_left,
+            num_right,
+            dtype,
+            realization=realization,
+            refinement_method=refinement_method,
+            refinement_blocks=refinement_blocks,
+            refinement_memory=refinement_memory,
+            block_size=block_size,
+        )
 
 
 class NystromERA(GramERA):
@@ -289,7 +376,24 @@ class NystromERA(GramERA):
     num_right: int or None
         Number of right (input) directions for tangential projection.
     dtype : numpy.dtype
-        Data type of the Markov parameters for the fast Hankel operator.
+        Data type of the Markov parameters for the fast Hankel operator. `numpy.float32` halves
+        the memory of the Hankel operator, but perturbs it by about 1e-7 relative to its norm
+        and does not speed up the computations. Refinement and realization always use double
+        precision.
+    realization : str
+        `'era'` (default) for the realization of ERA (also with the right Gramian) or `'shift'`
+        for the realization from the shift equations of the right singular vectors (only
+        differs for `side='right'`).
+    refinement_method : str
+        `'auto'` (default), `'standard'` or `'streaming'`. `'streaming'` processes groups of
+        outputs of the Hankel operator one at a time and never stores a basis of the larger side.
+        `'auto'` uses `'standard'` if its basis fits into `refinement_memory`.
+    refinement_blocks : int or None
+        Number of output groups for `refinement_method='streaming'`. If `None`, chosen according to
+        `refinement_memory`.
+    refinement_memory : int or None
+        Memory budget in bytes for vectors of the larger side in the refinement. If `None`, the
+        default of :class:`across.pymor.reductors.era.GramERAReductorBase` (2 GiB) is used.
     power_iterations : int
         Number of power iterations of the Nyström approximation.
     oversampling : int
@@ -308,6 +412,10 @@ class NystromERA(GramERA):
         num_left=None,
         num_right=None,
         dtype=np.float64,
+        realization="era",
+        refinement_method="auto",
+        refinement_blocks=None,
+        refinement_memory=None,
         power_iterations=2,
         oversampling=20,
     ):
@@ -319,6 +427,10 @@ class NystromERA(GramERA):
             num_left,
             num_right,
             dtype,
+            realization=realization,
+            refinement_method=refinement_method,
+            refinement_blocks=refinement_blocks,
+            refinement_memory=refinement_memory,
             power_iterations=power_iterations,
             oversampling=oversampling,
         )
