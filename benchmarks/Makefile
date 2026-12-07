@@ -17,7 +17,10 @@ SANITY_FIGURES := $(addprefix generated/sanity/figures/,runtime.pdf memory.pdf i
 # make results SWEEP_ARGS="--datasets miracle --scenarios D1 --methods gram lanczos"
 # make sanity SWEEP_ARGS="--h5 /path/to/MIRACLE/provider/D1.h5"
 SWEEP_ARGS ?=
-.PHONY: sanity results figures plan clean distclean
+# remote benchmark machine (ssh host) and its benchmarks directory, for `make sync` / `make overview`
+BIGBOX ?= bigbox
+REMOTE_DIR ?= ~/ssm-tools/benchmarks
+.PHONY: sanity results figures plan sync overview clean distclean
 
 sanity: $(SANITY_FIGURES)
 
@@ -26,7 +29,19 @@ results: $(FULL_SUMMARY)
 figures: $(FULL_FIGURES)
 
 plan:
-	uv run plan-benchmarks --preset full $(SWEEP_ARGS)
+	mkdir -p generated
+	uv run plan-benchmarks --preset full $(SWEEP_ARGS) | tee generated/plan.log
+
+# copy the results of the benchmark machine (incremental, never deletes local files)
+sync:
+	mkdir -p $(FULL_DATA_DIR)/runs
+	rsync -az --info=stats1 $(BIGBOX):$(REMOTE_DIR)/$(FULL_DATA_DIR)/runs/ $(FULL_DATA_DIR)/runs/
+	rsync -az --ignore-missing-args $(BIGBOX):$(REMOTE_DIR)/plan.log generated/plan.log
+	rsync -az --ignore-missing-args $(BIGBOX):$(REMOTE_DIR)/generated/plan.log generated/plan.log
+
+# live overview of the full sweep: generated/figures/overview.{pdf,png}
+overview: sync
+	uv run overview --preset full --no-show
 
 $(SANITY_STAMP): $(RUN_SOURCES)
 	uv run compute-benchmarks --preset sanity $(SWEEP_ARGS)

@@ -17,6 +17,7 @@ compute-benchmarks = "src.sweep:main"
 compute-summary = "src.summary:main"
 plan-benchmarks = "src.sweep:plan"
 figures = "src.figures:main"
+overview = "src.overview:main"
 
 [build-system]
 requires = ["uv-build>=0.11.17,<0.12"]

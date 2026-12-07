@@ -77,6 +77,31 @@ uv run compute-summary --preset full
 uv run figures --preset full --no-show
 ```
 
+`make plan` also writes its output to `generated/plan.log`, which the live overview uses for the
+planned configurations.
+
+### Live overview on a laptop while the sweep runs remotely
+
+```sh
+cd benchmarks
+make overview BIGBOX=myhost                       # = make sync + uv run overview --preset full --no-show
+make overview BIGBOX=user@host REMOTE_DIR=/data/ssm-tools/benchmarks
+```
+
+`make sync` copies `$(REMOTE_DIR)/generated/data/runs/` (JSON results and `.log` files) from the
+ssh host `$(BIGBOX)` (default `bigbox`, `REMOTE_DIR` defaults to `~/ssm-tools/benchmarks`) into the
+local `generated/data/runs/` with `rsync -az` (incremental, local files are never deleted), and
+`plan.log` (`$(REMOTE_DIR)/plan.log` or `$(REMOTE_DIR)/generated/plan.log`) if present.
+`uv run overview [--preset {sanity,full}] [--plan FILE] [--no-show]` reads all run files directly
+(no summary step needed; missing, failed and running configurations are fine) and writes
+`generated/figures/overview.pdf` (and `overview.png` of page 1): page 1 is a method x order status
+grid per case (ok/oom/timeout/killed/error, running = log without result, pending = planned in
+`plan.log`, skipped), with the progress counts and a timestamp in the header; then one page per case
+with the reduce wall time and peak memory (measured; predicted dashed; memory budget), the impulse
+response error, the maximum relative singular value error w.r.t. the reference (as in
+`compute-summary`), the spectral radius, the phase times of the largest finished order of each
+method and the status grid.
+
 Options (`uv run compute-benchmarks --help`):
 
 - `--preset {sanity,full}`: see above.
