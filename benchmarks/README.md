@@ -8,9 +8,9 @@ sets (downloaded with [`irdl`](https://artpelling.github.io/irdl/)):
 | `era` | `ERA`, dense SVD of the Hankel matrix (only where it fits into memory) |
 | `rera-q{0,1,2}` | `RandomizedERA` with `q` power iterations (float32 Markov parameters) |
 | `gram`, `gram-ref` | `GramERA` without/with one refinement iteration |
-| `lanczos`, `lanczos-ref` | `LanczosERA` (block size 1) without/with refinement |
+| `lanczos`, `lanczos-ref` | `LanczosERA` (block size 16, the default) without/with refinement |
 | `nystrom-q{0,1,2}[-ref]` | `NystromERA` with `q` power iterations, oversampling 20, without/with refinement |
-| `gram-ref-stream`, `lanczos-ref-stream` | streaming refinement in 8 row blocks (not run by default) |
+| `gram-ref-stream`, `lanczos-ref-stream` | `refinement_method='streaming'` also for small problems (not run by default) |
 
 The impulse responses of shape (sources, receivers, samples) are used with the **sources as
 inputs and the receivers as outputs**, i.e. the pyfar signals passed to `across` have
@@ -105,9 +105,13 @@ compiles the numba kernels into numba's cache, and each worker loads them before
 1. **Cost model** (`src/cost_model.py`): configurations whose predicted peak memory exceeds the
    budget are skipped (and so are the larger orders of the method). The model and its
    assumptions are documented in the module. Dense ERA needs the full `ps x ms` Hankel matrix
-   (and a copy, the singular vectors and the `gesdd` workspace), the Gram family stores
-   `min(ms, ps)^2` (dense) or short-side vectors (Lanczos, Nyström), `RandomizedERA` stores
-   `q + 2` bases of the long side and the refinement needs a long-side basis.
+   (and a copy, the singular vectors and the `gesdd` workspace), `RandomizedERA` stores `q + 2`
+   bases of the long side, `GramERA` stores the dense `min(ms, ps)^2` Gramian, and Lanczos and
+   Nyström store short-side vectors only. The Gram family applies the Hankel operators to blocks
+   of at most 16 vectors, so that their temporaries on the long side stay small. The refinement
+   (wrapper default `refinement_method='auto'`) stores a long-side basis only if it fits into
+   `refinement_memory` (2 GiB), and otherwise streams over groups of output channels with about
+   that much memory.
 2. **Watchdog** (`src/sweep.py`): the resident memory of the worker is sampled every 0.5 s with
    psutil. The worker is killed if it exceeds the budget or if less than 2 GB of system memory
    remain available (status `oom`), or if it exceeds the time limit (status `timeout`). Workers
@@ -138,17 +142,21 @@ based Hankel products):
 |---|---|---|---|---|---|---|
 | `era` | 485 GB (skipped) | | | 1.7 TB (skipped) | | |
 | `rera-q2` | 5 GB, 1 min | 18 GB, 8 min | 32 GB, 18 min | 15 GB, 3 min | 61 GB, 32 min | 112 GB, 66 min |
-| `gram` | 22 GB, 3 min | 23 GB, 3 min | 24 GB, 3 min | 32 GB, 3 min | 32 GB, 3 min | 33 GB, 3 min |
-| `gram-ref` | 23 GB, 3 min | 25 GB, 7 min | 44 GB, 11 min | 36 GB, 5 min | 86 GB, 17 min | 154 GB (skipped) |
-| `lanczos` | 6 GB, 1 min | 7 GB, 9 min | 9 GB, 19 min | 17 GB, 3 min | 18 GB, 35 min | 20 GB, 70 min |
-| `lanczos-ref` | 8 GB, 1 min | 25 GB, 13 min | 44 GB, 27 min | 24 GB, 5 min | 86 GB, 49 min | 154 GB (skipped) |
-| `nystrom-q2` | 8 GB, 1 min | 27 GB, 7 min | 47 GB, 14 min | 25 GB, 3 min | 88 GB, 27 min | 157 GB (skipped) |
+| `gram` | 22 GB, 3 min | 22 GB, 3 min | 23 GB, 3 min | 30 GB, 3 min | 30 GB, 3 min | 31 GB, 3 min |
+| `gram-ref` | 24 GB, 3 min | 24 GB, 8 min | 25 GB, 14 min | 37 GB, 5 min | 38 GB, 22 min | 39 GB, 43 min |
+| `lanczos` | 6 GB, 1 min | 8 GB, 9 min | 9 GB, 19 min | 18 GB, 3 min | 19 GB, 35 min | 21 GB, 70 min |
+| `lanczos-ref` | 7 GB, 1 min | 9 GB, 14 min | 11 GB, 29 min | 20 GB, 6 min | 21 GB, 54 min | 22 GB, 109 min |
+| `nystrom-q2` | 6 GB, 1 min | 9 GB, 7 min | 11 GB, 14 min | 18 GB, 3 min | 20 GB, 27 min | 23 GB, 53 min |
+| `nystrom-q2-ref` | 7 GB, 1 min | 9 GB, 12 min | 11 GB, 25 min | 20 GB, 5 min | 21 GB, 45 min | 23 GB, 93 min |
 
 The dense Gramian eigensolver (`gram`, size 32768) is likely slower than predicted, since the
-tridiagonal reduction is memory bound. Nyström applies the Gramian to all test vectors at once,
-so its memory grows with `long x r`, like the refinement. For an ERA reference that fits into the
-budget, run a subset, e.g. `--scenarios D1 --max-sources 256 --max-receivers 32` (Hankel matrix
-16384 x 131072). The SRIRACHA shapes are read from the files; check them with `make plan`.
+tridiagonal reduction is memory bound. The Lanczos run times assume the cost per vector of
+single-vector products; blocks of 16 vectors are considerably cheaper per vector. For the
+A1-sized cases, the refinement streams over groups of the 4096 sources (the long side of the
+Hankel matrix), so its memory stays at about 2 GiB plus short-side vectors. For an ERA reference
+that fits into the budget, run a subset, e.g. `--scenarios D1 --max-sources 256 --max-receivers
+32` (Hankel matrix 16384 x 131072). The SRIRACHA shapes are read from the files; check them with
+`make plan`.
 
 ## Recorded quantities
 

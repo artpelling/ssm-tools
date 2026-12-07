@@ -4,21 +4,17 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-LANCZOS_BLOCK_SIZE = 1
+LANCZOS_BLOCK_SIZE = 16
 NYSTROM_OVERSAMPLING = 20
 
 
 @dataclass(frozen=True)
 class Method:
-    """An across ERA wrapper with fixed arguments.
-
-    `reductor_kwargs` are passed on to the pyMOR reductor of the Gram family wrappers.
-    """
+    """An across ERA wrapper with fixed arguments."""
 
     wrapper: str
     label: str
     kwargs: dict = field(default_factory=dict)
-    reductor_kwargs: dict = field(default_factory=dict)
 
     @property
     def family(self):
@@ -34,7 +30,12 @@ class Method:
 
     @property
     def streaming(self):
-        return self.reductor_kwargs.get("refinement_method") == "streaming"
+        """Whether the refinement is forced to stream over output groups.
+
+        With the default `refinement_method='auto'`, the wrappers stream automatically if the
+        long-side basis of the standard refinement exceeds `refinement_memory` (2 GiB).
+        """
+        return self.kwargs.get("refinement_method") == "streaming"
 
 
 def _methods():
@@ -55,14 +56,12 @@ def _methods():
                 f"NystromERA $q={q}${label}",
                 {"refine": refine, "power_iterations": q, "oversampling": NYSTROM_OVERSAMPLING},
             )
-    # memory-lean refinement by row blocks of the Hankel matrix (not run by default)
-    streaming = {"refinement_method": "streaming", "refinement_blocks": 8}
-    methods["gram-ref-stream"] = Method("GramERA", "GramERA + streaming refinement", {"refine": 1}, streaming)
+    # refinement streaming over output groups also for small problems (not run by default; the
+    # default refinement_method='auto' streams automatically for large problems)
+    streaming = {"refine": 1, "refinement_method": "streaming"}
+    methods["gram-ref-stream"] = Method("GramERA", "GramERA + streaming refinement", streaming)
     methods["lanczos-ref-stream"] = Method(
-        "LanczosERA",
-        "LanczosERA + streaming refinement",
-        {"refine": 1, "block_size": LANCZOS_BLOCK_SIZE},
-        streaming,
+        "LanczosERA", "LanczosERA + streaming refinement", {**streaming, "block_size": LANCZOS_BLOCK_SIZE}
     )
     return methods
 
@@ -86,11 +85,4 @@ def make_model(name, ir, pad_zero=False, dtype=None):
     kwargs = dict(method.kwargs)
     if dtype is not None and method.wrapper != "ERA":
         kwargs["dtype"] = np.dtype(dtype).type
-    if not method.reductor_kwargs:
-        return cls(ir, pad_zero=pad_zero, **kwargs)
-    # pass additional reductor arguments through the wrapper's reductor initialization
-    model = cls.__new__(cls)
-    refine = kwargs.pop("refine", 0)
-    dtype = kwargs.pop("dtype", np.float64)
-    model._init_reductor(ir, pad_zero, refine, "auto", None, None, dtype, **kwargs, **method.reductor_kwargs)
-    return model
+    return cls(ir, pad_zero=pad_zero, **kwargs)

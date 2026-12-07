@@ -10,31 +10,46 @@ dimension. The fast Hankel operators embed the Hankel matrix into a block circul
 Memory (bytes, peak of the worker process):
 
 - base: Python with pyMOR and numba (`BASELINE`), the float64 signal (`8 m p N`, freed after the
-  setup but counted), the reductor's copy of the Markov parameters (`isz m p n`) and, for the fast
-  operators, the circulant embeddings (`isz m p nfft` each, two for the Gram family: the Hankel
-  operator and its adjoint) and, if matrix-vector products are used, their FFTs and a transposed
-  copy (`2 * 2 isz m p (nfft / 2 + 1)` per operator).
+  setup but counted) and the reductor's copy of the Markov parameters (`isz m p n`).
 - ERA: dense Hankel matrix and the copy made by `scipy.linalg.svd` (`2 * 8 p k m l`), the
   economic singular vectors (`8 (pk + ml) short`) and the `gesdd` workspace (`8 (4 short^2)`).
-- RandomizedERA: the range finder stores `q + 1` bases and the samples on the long side, the
-  projected matrix on the short side, plus temporaries of the Hankel products for all `R` vectors
-  (`R = r` rounded up to the block size 50): `isz ((q + 4) long + short) R`.
+- RandomizedERA: circulant embedding and its FFTs, the range finder stores `q + 1` bases and the
+  samples on the long side, the projected matrix on the short side, plus temporaries of the Hankel
+  products for all `R` vectors (`R = r` rounded up to the block size 50):
+  `isz ((q + 4) long + short) R`.
+- Gram family, fast Hankel operators: every Hankel operator that is applied stores its circulant
+  embedding (`isz m p nfft`) and the cached transposed FFT of it (`16 m p (nfft / 2 + 1)`, complex
+  double precision since the vectors are double precision). The adjoint Hankel operator is built
+  lazily: Lanczos and Nyström always need it, `GramERA` only for refinement or the realization
+  from the right Gramian. With float32 Markov parameters, refinement and the right realization
+  use additional double precision copies of both operators. The Gramian and all Hankel operators
+  are applied to blocks of at most `BLOCK_SIZE` vectors (`across.pymor.tools.blocking`), so that
+  the temporaries of the Hankel products are bounded by `4 * 8 long BLOCK_SIZE`.
 - GramERA: the dense Gramian and the copy made by `scipy.linalg.eigh` (`2 * 8 short^2`), the
   eigenvectors (`8 short r`) and a float64 copy of the Markov parameters for the assembly.
-- LanczosERA: Lanczos basis and its image (`2 * 8 short ncv`, `ncv = max(2 r + b, 20)`), plus
-  Hankel product temporaries for one block (`4 * 8 long b`).
+- LanczosERA: Lanczos basis and its restarted copy (`2 * 8 short l`, `l = max(2 r + 4 b, 20)`,
+  block size `b = 16`).
 - NystromERA: test vectors, `q + 1` bases, sketch and factors on the short side
-  (`8 (q + 6) short R`, `R = r + oversampling`), plus Hankel product temporaries, since the Gramian
-  is applied to all `R` vectors at once (`4 * 8 long R`). The latter dominate for large orders.
-- Refinement (`r' = r + 10` vectors): basis of the long side and Hankel product temporaries
-  (`4 * 8 long r'`) and short side vectors (`3 * 8 short r'`). The streaming variant processes
-  the long side in `refinement_blocks` row blocks.
+  (`8 (q + 6) short R`, `R = r + oversampling`; the refinement starts from all `R` vectors).
+- Refinement (`r' = r + 10` vectors, `r + oversampling` for Nyström) with the wrappers' default
+  `refinement_method='auto'`: the standard refinement stores a basis of the long side
+  (`2 * 8 long r'` with the result of the last product) if it fits into `REFINEMENT_MEMORY`
+  (2 GiB), otherwise the streaming refinement processes `b_r = ceil(3 * 8 long r' /
+  REFINEMENT_MEMORY)` groups of output channels (at most the number of channels of the long side)
+  one at a time, with up to three row blocks of vectors (`3 * 8 long r' / b_r`, i.e. about
+  `REFINEMENT_MEMORY`). Both store `3 r'` short-side vectors. The realization after refinement
+  from the right Gramian accumulates the shift equations from groups of outputs of `H V`
+  (`2 * 8 long r / b`, about `REFINEMENT_MEMORY`), without refinement it stores `r` short-side
+  vectors. The realization from the left Gramian needs no Hankel products.
 - Error evaluation: Markov parameters of the ROM on the smaller of the input or output side
   (`8 n r min(m, p)`) plus chunks of at most `ERROR_CHUNK_BYTES` of the data and the ROM.
 
 Work (flop) is counted separately for dense linear algebra (`BLAS_GFLOPS`) and the FFT based Hankel
 products (`FFT_GFLOPS`, one product with `v` vectors costs about
 `m p v nfft (2.5 log2(nfft) + 4)`). The Lanczos method is assumed to need `4 r` Gramian products.
+Orthonormalizations use shifted CholeskyQR (three Gram/triangular passes, `12 n v^2` flop for `v`
+vectors of length `n`). The streaming refinement needs one additional product with `H` per
+iteration but replaces the long-side orthonormalization by a TSQR.
 The resulting run times are order-of-magnitude guesses only; use them to plan, not to compare.
 """
 
@@ -44,7 +59,9 @@ from src.methods import METHODS, default_dtype
 
 BASELINE = 0.5e9
 ERROR_CHUNK_BYTES = 2**30
-REFINEMENT_OVERSAMPLING = 10
+REFINEMENT_OVERSAMPLING = 10  # defaults of across.pymor.reductors.era.GramERAReductorBase
+REFINEMENT_MEMORY = 2**31
+BLOCK_SIZE = 16  # default of across.pymor.tools.blocking.block_slices
 RANGE_FINDER_BLOCK_SIZE = 50
 BLAS_GFLOPS = 300
 FFT_GFLOPS = 30
@@ -103,32 +120,55 @@ def estimate(name, order, m, p, n_samples, pad_zero=False, dtype=None):
         flop_fft = hankel_products((2 * q + 3) * R)
         flop_blas = 4 * (q + 1) * long * R**2 + 4 * short * R**2
     else:
-        base += 2 * circulant
-        r_eig = r + REFINEMENT_OVERSAMPLING if method.refine else r
+        refine = method.refine
+        right = cols <= rows  # Gramian side, the realization of the right side applies H^T
+        oversampling = method.kwargs.get("oversampling", 20) if family == "nystrom" else REFINEMENT_OVERSAMPLING
+        r_eig = min(r + oversampling, short) if refine else r
+        fft64 = 16 * m * p * (nfft // 2 + 1)
+        # Hankel operator H (circulant built on construction), lazily built adjoint and FFT caches
+        # if Hankel products are used, double precision copies for float32 data
+        applied = family != "gram" or refine or right
+        base += (2 * (circulant + fft64)) if applied else circulant
+        if isz < 8 and (refine or right):
+            base += 2 * (8 * m * p * nfft + fft64)
+        temporaries = 4 * 8 * long * BLOCK_SIZE if applied else 0
         if family == "gram":
             work = 2 * 8 * short**2 + 8 * short * r_eig + 8 * m * p * n
             flop_blas = 2 * short**2 * other + 4 / 3 * short**3 + 2 * short**2 * r_eig
         elif family == "lanczos":
             b = method.kwargs.get("block_size", 1)
-            ncv = max(2 * r_eig + b, 20)
-            work = 2 * 8 * short * ncv + 4 * 8 * long * b
-            base += fft
+            ncv = max(2 * r_eig + 4 * b, 20)
+            work = 2 * 8 * short * ncv
             flop_fft = hankel_products(2 * 4 * r_eig)
             flop_blas = 4 * r_eig * 4 * short * ncv + 4 * ncv**3
         else:
             q = method.power_iterations
-            R = r_eig + method.kwargs.get("oversampling", 20)
-            work = 8 * (q + 6) * short * R + 4 * 8 * long * R
-            base += fft
+            R = min(r + method.kwargs.get("oversampling", 20), short)
+            work = 8 * (q + 6) * short * R
             flop_fft = hankel_products(2 * (q + 1) * R)
-            flop_blas = 4 * (q + 2) * short * R**2
-        if method.refine:
-            if method.wrapper == "GramERA":
-                base += fft
-            blocks = method.reductor_kwargs.get("refinement_blocks", 1) if method.streaming else 1
-            work = max(work, 4 * 8 * long * r_eig / blocks + 3 * 8 * short * r_eig)
-            flop_fft += hankel_products((2 * method.refine + 1) * r_eig)
-            flop_blas += 4 * (method.refine + 1) * (long + short) * r_eig**2
+            flop_blas = 12 * (q + 2) * short * R**2
+        work += temporaries
+        if refine:
+            basis = 8 * long * r_eig
+            if 2 * basis <= REFINEMENT_MEMORY and not method.streaming:
+                refinement = 2 * basis
+                flop_fft += hankel_products((2 * refine + 1) * r_eig)
+                flop_blas += 12 * (refine + 1) * (long + short) * r_eig**2
+            else:
+                blocks = max(min(ceil(3 * basis / REFINEMENT_MEMORY), other), 1)
+                refinement = 3 * basis / blocks
+                flop_fft += hankel_products((3 * refine + 1) * r_eig)
+                flop_blas += (6 * refine + 4) * long * r_eig**2 + 12 * refine * short * r_eig**2
+            work = max(work, refinement + 3 * 8 * short * r_eig + temporaries)
+            if right:  # realization from groups of outputs of H V
+                realization = 2 * 8 * long * r
+                realization /= max(min(ceil(realization / REFINEMENT_MEMORY), other), 1)
+                work = max(work, realization + 8 * short * r_eig + temporaries)
+                flop_fft += hankel_products(r)
+                flop_blas += 4 * long * r**2
+        elif right:
+            work += 8 * short * r
+            flop_fft += hankel_products(2 * r)
     work += 8 * n * r * min(m, p) + 3 * min(ERROR_CHUNK_BYTES, 8 * m * p * n_samples)
     flop_blas += 2 * n * (r**2 * min(m, p) + r * m * p)
     return {
