@@ -56,14 +56,15 @@ class RandomizedNystrom(BasicObject):
     iscomplex
         If `True`, the random vectors are chosen complex.
     qr_method
-        QR method used for the orthonormalization of the test vectors and the power iterations.
-        Either `'gram_schmidt'` (default) or `'shifted_chol_qr'`.
+        QR method used for the orthonormalization of the test vectors, the power iterations and
+        the Nyström factor. Either `'shifted_chol_qr'` (default, as in
+        :class:`~pymor.reductors.era.RandomizedERAReductor`) or `'gram_schmidt'`.
     qr_opts
         Dict of additional arguments for the QR method.
     """
 
     @defaults("power_iterations", "qr_method")
-    def __init__(self, A, power_iterations=0, iscomplex=False, qr_method="gram_schmidt", qr_opts=None):
+    def __init__(self, A, power_iterations=0, iscomplex=False, qr_method="shifted_chol_qr", qr_opts=None):
         assert isinstance(A, Operator)
         assert A.linear
         assert not A.parametric
@@ -82,14 +83,17 @@ class RandomizedNystrom(BasicObject):
             V += 1j * self.A.source.random(num, distribution="normal")
         return V
 
-    def _orthonormalize(self, Q, offset):
+    def _orthonormalize(self, Q, offset=0, return_R=False):
         """Orthonormalize the vectors `Q[offset:]` in place."""
         if self.qr_method == "gram_schmidt":
-            gram_schmidt(Q, atol=0, rtol=0, offset=offset, copy=False, **(self.qr_opts or {}))
+            result = gram_schmidt(
+                Q, atol=0, rtol=0, offset=offset, return_R=return_R, check=False, copy=False, **(self.qr_opts or {})
+            )
         else:
-            shifted_chol_qr(Q, offset=offset, copy=False, **(self.qr_opts or {}))
+            result = shifted_chol_qr(Q, offset=offset, return_R=return_R, copy=False, **(self.qr_opts or {}))
         if len(Q) == offset:
             raise ValueError("Orthonormalization broke down.")
+        return result
 
     def _extend(self, num):
         """Draw `num` additional test vectors and extend the subspace iteration and sketch."""
@@ -165,7 +169,10 @@ class RandomizedNystrom(BasicObject):
             E = Y_nu.lincomb(spla.solve_triangular(C, np.eye(num, dtype=C.dtype)))
 
         with self.logger.block("Computing SVD of the Nyström factor ..."):
-            E, R = gram_schmidt(E, return_R=True, atol=0, rtol=0, check=False, copy=False)
+            E, R = self._orthonormalize(E, return_R=True)
+            if len(E) < num:  # linearly dependent vectors have been removed by Gram-Schmidt
+                R = np.vstack([R, np.zeros((num - len(E), num), dtype=R.dtype)])
+                E.append(E.space.zeros(num - len(E)))
             Ur, s, _ = spla.svd(R, lapack_driver=svd_lapack_driver())
             w = np.maximum(s[:n] ** 2 - nu, 0)
             V = E.lincomb(Ur[:, :n])
@@ -178,7 +185,7 @@ def randomized_nystrom(
 ):
     r"""Randomized Nyström eigendecomposition of a positive semi-definite |Operator|.
 
-    This is a just a wrapper for :class:`RandomizedNystrom`.
+    This is a wrapper for :class:`RandomizedNystrom`.
     """
     nystrom = RandomizedNystrom(
         A, power_iterations=power_iterations, iscomplex=iscomplex, qr_method=qr_method, qr_opts=qr_opts

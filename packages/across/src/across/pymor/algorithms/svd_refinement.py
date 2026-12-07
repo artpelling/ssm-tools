@@ -20,9 +20,13 @@ from pymor.operators.block import BlockColumnOperator, BlockRowOperator
 from pymor.operators.interface import Operator
 from pymor.vectorarrays.interface import VectorArray
 
+from across.pymor.tools.blocking import apply_blockwise
+
 
 @defaults("iterations", "qr_method")
-def refine_svd(A, V, iterations=1, A_adj=None, return_left=False, qr_method="gram_schmidt", qr_opts=None):
+def refine_svd(
+    A, V, iterations=1, A_adj=None, return_left=False, qr_method="shifted_chol_qr", qr_opts=None, block_size=None
+):
     r"""Refine approximate right singular vectors of an |Operator| by subspace iteration.
 
     Starting from :math:`Z_0 = \operatorname{orth}(V)`, `iterations` stabilized subspace iterations
@@ -44,8 +48,10 @@ def refine_svd(A, V, iterations=1, A_adj=None, return_left=False, qr_method="gra
 
     With :math:`r` = `len(V)`, the algorithm requires `iterations + 1` applications of `A` and
     `iterations` applications of `A_adj` to blocks of :math:`r` vectors, and stores :math:`r`
-    vectors in `A.range` and :math:`r` vectors in `A.source`. See :func:`refine_svd_streaming` for
-    a variant that does not store vectors in `A.range`.
+    vectors in `A.range` and :math:`r` vectors in `A.source`. The operators are applied to blocks
+    of at most `block_size` vectors (see :func:`~across.pymor.tools.blocking.apply_blockwise`), so
+    that their temporaries are bounded. See :func:`refine_svd_streaming` for a variant that does
+    not store a basis of `A.range`.
 
     Parameters
     ----------
@@ -61,10 +67,13 @@ def refine_svd(A, V, iterations=1, A_adj=None, return_left=False, qr_method="gra
     return_left
         If `True`, also return the left singular vectors.
     qr_method
-        QR method used for orthonormalization. Either `'gram_schmidt'` (default) or
-        `'shifted_chol_qr'`.
+        QR method used for orthonormalization. Either `'shifted_chol_qr'` (default, as in
+        :class:`~pymor.reductors.era.RandomizedERAReductor`) or `'gram_schmidt'`.
     qr_opts
         Dict of additional arguments for the QR method.
+    block_size
+        Maximum number of vectors to which `A` and `A_adj` are applied at once. If `None`, the
+        default of :func:`~across.pymor.tools.blocking.block_slices` is used.
 
     Returns
     -------
@@ -93,14 +102,18 @@ def refine_svd(A, V, iterations=1, A_adj=None, return_left=False, qr_method="gra
     def orth(X, return_R=False):
         return _orth(X, qr_method, qr_opts, return_R=return_R)
 
+    def apply(op, X):
+        return apply_blockwise(op, X, block_size=block_size)
+
     Z = orth(V.copy())
     for i in range(iterations):
         with logger.block(f"Subspace iteration {i + 1} ..."):
-            Q = orth(A.apply(Z))
-            Z = orth(A_adj.apply(Q))
+            Q = orth(apply(A, Z))
+            Z = orth(apply(A_adj, Q))
+            del Q
 
     with logger.block("Rayleigh-Ritz procedure ..."):
-        Q, R = orth(A.apply(Z), return_R=True)
+        Q, R = orth(apply(A, Z), return_R=True)
         Ur, s, Wh = spla.svd(R, lapack_driver=svd_lapack_driver())
         Vr = Z.lincomb(Wh.conj().T)
 
@@ -110,8 +123,8 @@ def refine_svd(A, V, iterations=1, A_adj=None, return_left=False, qr_method="gra
         return s, Vr
 
 
-@defaults("iterations")
-def refine_svd_streaming(A, V, iterations=1, A_adj=None):
+@defaults("iterations", "qr_method")
+def refine_svd_streaming(A, V, iterations=1, A_adj=None, qr_method="shifted_chol_qr", qr_opts=None, block_size=None):
     r"""Refine approximate right singular vectors by subspace iteration streaming over row blocks.
 
     This is a memory-lean variant of :func:`refine_svd` for an |Operator| given by row blocks
@@ -136,8 +149,13 @@ def refine_svd_streaming(A, V, iterations=1, A_adj=None):
     With :math:`r` = `len(V)`, the algorithm requires `2 * iterations + 1` applications of the
     row blocks :math:`A_i` and `iterations` applications of their adjoints to blocks of :math:`r`
     vectors, as well as :math:`\mathcal{O}(r^2)` operations per row of :math:`A` and iteration.
-    Only :math:`2r` vectors in `A.source`, one row block of :math:`r` vectors and
-    :math:`r \times r` matrices are stored.
+    Only :math:`2r` vectors in `A.source`, (at most two copies of) one row block of :math:`r`
+    vectors and :math:`r \times r` matrices are stored. The row blocks and their adjoints are
+    applied to blocks of at most `block_size` vectors (see
+    :func:`~across.pymor.tools.blocking.apply_blockwise`), so that their temporaries are bounded.
+    For the row blocks of a Hankel operator, splitting the outputs (see
+    :func:`~across.pymor.operators.hankel.hankel_row_blocks`) is more efficient than splitting the
+    time shifts, since the adjoints of the row blocks are smaller Hankel operators then.
 
     Parameters
     ----------
@@ -152,6 +170,14 @@ def refine_svd_streaming(A, V, iterations=1, A_adj=None):
     A_adj
         The :class:`~pymor.operators.block.BlockRowOperator` :math:`A^H`. If `None`, `A.H` is used
         (it is constructed only once).
+    qr_method
+        QR method used for the orthonormalization in `A.source`. Either `'shifted_chol_qr'`
+        (default) or `'gram_schmidt'`.
+    qr_opts
+        Dict of additional arguments for the QR method.
+    block_size
+        Maximum number of vectors to which the row blocks and their adjoints are applied at once.
+        If `None`, the default of :func:`~across.pymor.tools.blocking.block_slices` is used.
 
     Returns
     -------
@@ -168,6 +194,7 @@ def refine_svd_streaming(A, V, iterations=1, A_adj=None):
     assert isinstance(V, VectorArray)
     assert V in A.source
     assert iterations >= 0
+    assert qr_method in ("gram_schmidt", "shifted_chol_qr")
     if A_adj is None:
         A_adj = A.H
     else:
@@ -175,24 +202,31 @@ def refine_svd_streaming(A, V, iterations=1, A_adj=None):
         assert A_adj.source == A.range and A_adj.range == A.source
     blocks, adjoint_blocks = A.blocks[:, 0], A_adj.blocks[0, :]
 
+    def apply(op, X):
+        return apply_blockwise(op, X, block_size=block_size)
+
+    def orth(X):
+        return _orth(X, qr_method, qr_opts)
+
     def tsqr_r(Z):
         R = np.zeros((0, len(Z)))
         for op in blocks:
-            Y = op.apply(Z).to_numpy()
+            Y = apply(op, Z).to_numpy()
             R = spla.qr(np.vstack([R, Y]), mode="r", overwrite_a=True)[0][: len(Z)]
+            del Y
         if len(R) < len(Z):
             R = np.vstack([R, np.zeros((len(Z) - len(R), len(Z)), dtype=R.dtype)])
         return R
 
-    Z = _orth(V.copy(), "gram_schmidt", None)
+    Z = orth(V.copy())
     for i in range(iterations):
         with logger.block(f"Subspace iteration {i + 1} ..."):
             R = tsqr_r(Z)
             Rinv = _triangular_inverse(R)
             X = A.source.zeros(len(Z))
             for op, op_adj in zip(blocks, adjoint_blocks, strict=True):
-                X += op_adj.apply(op.apply(Z).lincomb(Rinv))
-            Z = _orth(X, "gram_schmidt", None)
+                X += apply(op_adj, apply(op, Z).lincomb(Rinv))
+            Z = orth(X)
 
     with logger.block("Rayleigh-Ritz procedure ..."):
         R = tsqr_r(Z)
