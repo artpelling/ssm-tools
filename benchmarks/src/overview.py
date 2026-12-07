@@ -193,32 +193,14 @@ def case_page(case, runs, status, plan, header):
                 out[m] = ([r["order"] for r in ok], values, extra)
         return out
 
-    def predicted(index, scale):
-        out = {}
-        for m in methods:
-            pred = {o: (p[1], p[2]) for (c, mm, o), p in plan.items() if (c, mm) == (case, m)}
-            for r in runs:
-                if r["method"] == m and "predicted" in r:
-                    pred[r["order"]] = (get(r, "predicted", "memory") / GB, get(r, "predicted", "seconds"))
-            if pred:
-                orders = sorted(pred)
-                out[m] = (
-                    orders,
-                    [pred[o][index] * scale for o in orders],
-                    {"marker": None, "linestyle": "--", "alpha": 0.35},
-                )
-        return out
-
-    plot_vs_order(t_axis, predicted(1, 1))
     plot_vs_order(t_axis, series(lambda r: get(r, "times", "reduce")), failed)
-    t_axis.set(title="Reduce wall time (dashed: predicted)", ylabel="s", yscale="log")
+    t_axis.set(title="Reduce wall time", ylabel="s", yscale="log")
 
-    plot_vs_order(m_axis, predicted(0, 1), ())
     plot_vs_order(m_axis, series(lambda r: get(r, "peak_rss") / GB), failed)
     budgets = [get(r, "memory_budget") / GB for r in runs if "memory_budget" in r]
     if budgets:
         m_axis.axhline(max(budgets), color="tab:red", linewidth=0.8, label="budget")
-    m_axis.set(title="Peak memory (dashed: predicted, red: budget)", ylabel="GB", yscale="log")
+    m_axis.set(title="Peak memory (red: budget)", ylabel="GB", yscale="log")
 
     plot_vs_order(e_axis, series(lambda r: get(r, "ir_error")), failed)
     e_axis.set(title="Relative impulse response error", yscale="log")
