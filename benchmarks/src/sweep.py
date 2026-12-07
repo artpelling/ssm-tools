@@ -35,7 +35,7 @@ import psutil
 
 from src.cost_model import estimate, max_order
 from src.data import DATASETS, DEFAULT_DATASETS, ImpulseResponseFile, resolve
-from src.methods import DEFAULT_METHODS, METHODS
+from src.methods import DEFAULT_METHODS, FULL_METHODS, METHODS
 from src.utils import (
     GB,
     OK,
@@ -63,8 +63,8 @@ PRESET_OPTIONS = {
     },
     "full": {
         "datasets": DEFAULT_DATASETS,
-        "scenarios": None,
-        "methods": tuple(name for name in DEFAULT_METHODS if name != "era"),  # no dense ERA reference
+        "scenarios": ("A1", "SR1-D"),
+        "methods": FULL_METHODS,  # no dense ERA reference; refinements last
         "orders": (10, 20, 50, 100, 200, 500, 1000, 2000),  # 10000 is opt-in via --orders
         "threads": 40,
         "memory_budget": 120,
@@ -200,18 +200,22 @@ def sweep(args, dry_run=False):
     if not dry_run:
         warm_up(args.threads)
     print(f"{'case':<28} {'method':<18} {'order':>5} {'pred GB':>8} {'est s':>9}  status")
+    selection = {
+        "inputs": args.inputs,
+        "max_sources": args.max_sources,
+        "max_receivers": args.max_receivers,
+        "max_samples": args.max_samples,
+    }
+    selected = []
     for dataset, scenario, path in cases(args):
-        selection = {
-            "inputs": args.inputs,
-            "max_sources": args.max_sources,
-            "max_receivers": args.max_receivers,
-            "max_samples": args.max_samples,
-        }
         m, p, n_samples = ImpulseResponseFile(path, **selection).shape
         case = case_name(dataset, scenario, pad_zero=args.pad_zero, **selection)
         r_max = max_order(m, p, n_samples, args.pad_zero)
         print(f"# {case}: {path}, {m} inputs, {p} outputs, {n_samples} samples, max order {r_max}")
-        for method in args.methods:
+        selected.append((dataset, scenario, path, case, m, p, n_samples, r_max))
+    # method-major: all cases of one method before the next method (in the order of --methods)
+    for method in args.methods:
+        for dataset, scenario, path, case, m, p, n_samples, r_max in selected:
             stop = None
             for order in orders:
                 if order > r_max:

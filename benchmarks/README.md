@@ -27,7 +27,7 @@ real results:
 | | `sanity` (default) | `full` |
 |---|---|---|
 | where | laptop/workstation, a few minutes | **only** the benchmark machine (40 cores, 120 GB) |
-| data | MIRACLE D1, 16 sources x 8 receivers x 256 samples | all MIRACLE and SRIRACHA scenarios, complete |
+| data | MIRACLE D1, 16 sources x 8 receivers x 256 samples | MIRACLE A1 and SRIRACHA SR1-D, complete |
 | orders | 5, 10, 20 | 10, 20, 50, 100, 200, 500, 1000, 2000 |
 | threads, budget, timeout | 2, 4 GB, 6 min per run | 40, 120 GB, 2 h per run; no dense ERA |
 | output | `generated/sanity/{data,figures}` | `generated/{data,figures}` |
@@ -105,8 +105,9 @@ method and the status grid.
 Options (`uv run compute-benchmarks --help`):
 
 - `--preset {sanity,full}`: see above.
-- `--datasets`, `--scenarios`, `--methods`, `--orders`: selection; the full preset runs all
-  MIRACLE (D1, A1, A2, R2) and SRIRACHA (SR1-D, SR2-D, SRA1-D, SRA2-D) scenarios, both presets
+- `--datasets`, `--scenarios`, `--methods`, `--orders`: selection; the full preset runs
+  MIRACLE A1 and SRIRACHA SR1-D (others via `--scenarios`), method by method in the order rera, gram,
+  lanczos, nystrom, then all refined variants (each method over all scenarios before the next), both presets
   run all methods except the streaming ones. `--datasets fabian` (FABIAN
   HRTFs, 11950 directions x 2 ears) is a small data set for a quick check.
 - `--threads`: sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,

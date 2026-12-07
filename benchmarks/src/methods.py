@@ -68,6 +68,16 @@ def _methods():
 
 METHODS = _methods()
 DEFAULT_METHODS = tuple(name for name, method in METHODS.items() if not method.streaming)
+# execution order of the full sweep: fast unrefined methods first, refinements last
+FULL_METHODS = (
+    *(f"rera-q{q}" for q in (0, 1, 2)),
+    "gram",
+    "lanczos",
+    *(f"nystrom-q{q}" for q in (0, 1, 2)),
+    "gram-ref",
+    "lanczos-ref",
+    *(f"nystrom-q{q}-ref" for q in (0, 1, 2)),
+)
 REFERENCE_METHODS = ("era", "gram-ref", "lanczos-ref", "gram", "lanczos")
 
 
