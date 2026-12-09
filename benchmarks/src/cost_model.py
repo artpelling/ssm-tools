@@ -17,12 +17,16 @@ Memory (bytes, peak of the worker process):
   samples on the long side, the projected matrix on the short side, plus temporaries of the Hankel
   products for all `R` vectors (`R = r` rounded up to the block size 50):
   `isz ((q + 4) long + short) R`.
-- Gram family, fast Hankel operators: every Hankel operator that is applied stores its circulant
-  embedding (`isz m p nfft`) and the cached transposed FFT of it (`16 m p (nfft / 2 + 1)`, complex
-  double precision since the vectors are double precision). The adjoint Hankel operator is built
-  lazily: Lanczos and Nyström always need it, `GramERA` only for refinement or the realization
-  from the right Gramian. With float32 Markov parameters, refinement and the right realization
-  use additional double precision copies of both operators. The Gramian and all Hankel operators
+- Gram family, fast Hankel operators: the Hankel operator stores its circulant embedding
+  (`isz m p nfft`) and, once it is applied, ONE cached transposed FFT of it
+  (`16 m p (nfft / 2 + 1)`, complex double precision since the vectors are double precision),
+  which is shared by `apply` and `apply_adjoint`; no adjoint Hankel operator is built. `GramERA`
+  applies it only for refinement or the realization from the right Gramian. With float32 Markov
+  parameters, refinement and the right realization use an additional double precision copy of
+  the operator (circulant and FFT). The streaming refinement and the realization after refinement
+  from the right Gramian apply row blocks of the (double precision) Hankel operator, which
+  together store another circulant and FFT while they are used (the left side additionally
+  builds `H^T`, i.e. another circulant, for its row blocks). The Gramian and all Hankel operators
   are applied to blocks of at most `BLOCK_SIZE` vectors (`across.pymor.tools.blocking`), so that
   the temporaries of the Hankel products are bounded by `4 * 8 long BLOCK_SIZE`.
 - GramERA: the dense Gramian and the copy made by `scipy.linalg.eigh` (`2 * 8 short^2`), the
@@ -125,12 +129,14 @@ def estimate(name, order, m, p, n_samples, pad_zero=False, dtype=None):
         oversampling = method.kwargs.get("oversampling", 20) if family == "nystrom" else REFINEMENT_OVERSAMPLING
         r_eig = min(r + oversampling, short) if refine else r
         fft64 = 16 * m * p * (nfft // 2 + 1)
-        # Hankel operator H (circulant built on construction), lazily built adjoint and FFT caches
-        # if Hankel products are used, double precision copies for float32 data
+        # Hankel operator H (circulant built on construction) and one FFT shared by apply and
+        # apply_adjoint if Hankel products are used, double precision copy for float32 data
         applied = family != "gram" or refine or right
-        base += (2 * (circulant + fft64)) if applied else circulant
+        base += (circulant + fft64) if applied else circulant
         if isz < 8 and (refine or right):
-            base += 2 * (8 * m * p * nfft + fft64)
+            base += 8 * m * p * nfft + fft64
+        # row block operators of the double precision H (circulants and FFTs) while in use
+        row_blocks = 8 * m * p * nfft + fft64
         temporaries = 4 * 8 * long * BLOCK_SIZE if applied else 0
         if family == "gram":
             work = 2 * 8 * short**2 + 8 * short * r_eig + 8 * m * p * n
@@ -156,13 +162,15 @@ def estimate(name, order, m, p, n_samples, pad_zero=False, dtype=None):
                 flop_blas += 12 * (refine + 1) * (long + short) * r_eig**2
             else:
                 blocks = max(min(ceil(3 * basis / REFINEMENT_MEMORY), other), 1)
-                refinement = 3 * basis / blocks
+                refinement = 3 * basis / blocks + row_blocks + (0 if right else 8 * m * p * nfft)
                 flop_fft += hankel_products((3 * refine + 1) * r_eig)
                 flop_blas += (6 * refine + 4) * long * r_eig**2 + 12 * refine * short * r_eig**2
             work = max(work, refinement + 3 * 8 * short * r_eig + temporaries)
             if right:  # realization from groups of outputs of H V
                 realization = 2 * 8 * long * r
-                realization /= max(min(ceil(realization / REFINEMENT_MEMORY), other), 1)
+                realization_blocks = max(min(ceil(realization / REFINEMENT_MEMORY), other), 1)
+                realization /= realization_blocks
+                realization += row_blocks if realization_blocks > 1 else 0
                 work = max(work, realization + 8 * short * r_eig + temporaries)
                 flop_fft += hankel_products(r)
                 flop_blas += 4 * long * r**2

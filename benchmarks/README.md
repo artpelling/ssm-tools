@@ -133,7 +133,8 @@ compiles the numba kernels into numba's cache, and each worker loads them before
    assumptions are documented in the module. Dense ERA needs the full `ps x ms` Hankel matrix
    (and a copy, the singular vectors and the `gesdd` workspace), `RandomizedERA` stores `q + 2`
    bases of the long side, `GramERA` stores the dense `min(ms, ps)^2` Gramian, and Lanczos and
-   Nyström store short-side vectors only. The Gram family applies the Hankel operators to blocks
+   Nyström store short-side vectors only. Each Hankel operator stores one FFT of its circulant
+   embedding, which `apply` and `apply_adjoint` share (no adjoint operator is built). The Gram family applies the Hankel operators to blocks
    of at most 16 vectors, so that their temporaries on the long side stay small. The refinement
    (wrapper default `refinement_method='auto'`) stores a long-side basis only if it fits into
    `refinement_memory` (2 GiB), and otherwise streams over groups of output channels with about
@@ -169,17 +170,18 @@ based Hankel products):
 | `era` | 485 GB (skipped) | | | 1.7 TB (skipped) | | |
 | `rera-q2` | 5 GB, 1 min | 18 GB, 8 min | 32 GB, 18 min | 15 GB, 3 min | 61 GB, 32 min | 112 GB, 66 min |
 | `gram` | 22 GB, 3 min | 22 GB, 3 min | 23 GB, 3 min | 30 GB, 3 min | 30 GB, 3 min | 31 GB, 3 min |
-| `gram-ref` | 24 GB, 3 min | 24 GB, 8 min | 25 GB, 14 min | 37 GB, 5 min | 38 GB, 22 min | 39 GB, 43 min |
-| `lanczos` | 6 GB, 1 min | 8 GB, 9 min | 9 GB, 19 min | 18 GB, 3 min | 19 GB, 35 min | 21 GB, 70 min |
-| `lanczos-ref` | 7 GB, 1 min | 9 GB, 14 min | 11 GB, 29 min | 20 GB, 6 min | 21 GB, 54 min | 22 GB, 109 min |
-| `nystrom-q2` | 6 GB, 1 min | 9 GB, 7 min | 11 GB, 14 min | 18 GB, 3 min | 20 GB, 27 min | 23 GB, 53 min |
-| `nystrom-q2-ref` | 7 GB, 1 min | 9 GB, 12 min | 11 GB, 25 min | 20 GB, 5 min | 21 GB, 45 min | 23 GB, 93 min |
+| `gram-ref` | 23 GB, 3 min | 23 GB, 8 min | 24 GB, 14 min | 33 GB, 5 min | 34 GB, 22 min | 34 GB, 43 min |
+| `lanczos` | 5 GB, 1 min | 6 GB, 9 min | 8 GB, 19 min | 14 GB, 3 min | 15 GB, 35 min | 17 GB, 70 min |
+| `lanczos-ref` | 6 GB, 1 min | 10 GB, 14 min | 11 GB, 29 min | 22 GB, 6 min | 23 GB, 54 min | 25 GB, 109 min |
+| `nystrom-q2` | 5 GB, 1 min | 7 GB, 7 min | 10 GB, 14 min | 14 GB, 3 min | 16 GB, 27 min | 19 GB, 53 min |
+| `nystrom-q2-ref` | 6 GB, 1 min | 10 GB, 12 min | 11 GB, 25 min | 22 GB, 5 min | 23 GB, 45 min | 25 GB, 93 min |
 
 The dense Gramian eigensolver (`gram`, size 32768) is likely slower than predicted, since the
 tridiagonal reduction is memory bound. The Lanczos run times assume the cost per vector of
 single-vector products; blocks of 16 vectors are considerably cheaper per vector. For the
 A1-sized cases, the refinement streams over groups of the 4096 sources (the long side of the
-Hankel matrix), so its memory stays at about 2 GiB plus short-side vectors. For an ERA reference
+Hankel matrix), so its memory stays at about 2 GiB plus short-side vectors and the row block
+operators. For an ERA reference
 that fits into the budget, run a subset, e.g. `--scenarios D1 --max-sources 256 --max-receivers
 32` (Hankel matrix 16384 x 131072). The SRIRACHA shapes are read from the files; check them with
 `make plan`.
