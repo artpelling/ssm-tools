@@ -17,6 +17,7 @@ from pymor.bindings.scipy import svd_lapack_driver
 from pymor.core.defaults import defaults
 from pymor.core.logger import getLogger
 from pymor.operators.block import BlockColumnOperator, BlockRowOperator
+from pymor.operators.constructions import AdjointOperator
 from pymor.operators.interface import Operator
 from pymor.vectorarrays.interface import VectorArray
 
@@ -63,7 +64,8 @@ def refine_svd(
     iterations
         Number of subspace iterations.
     A_adj
-        The adjoint |Operator| :math:`A^H`. If `None`, `A.H` is used (it is constructed only once).
+        The adjoint |Operator| :math:`A^H`. If `None`, :math:`A^H` is applied via `A.apply_adjoint`
+        (no adjoint operator is constructed).
     return_left
         If `True`, also return the left singular vectors.
     qr_method
@@ -95,7 +97,7 @@ def refine_svd(
     assert iterations >= 0
     assert qr_method in ("gram_schmidt", "shifted_chol_qr")
     if A_adj is None:
-        A_adj = A.H
+        A_adj = AdjointOperator(A)
     else:
         assert A_adj.source == A.range and A_adj.range == A.source
 
@@ -168,8 +170,9 @@ def refine_svd_streaming(A, V, iterations=1, A_adj=None, qr_method="shifted_chol
     iterations
         Number of subspace iterations.
     A_adj
-        The :class:`~pymor.operators.block.BlockRowOperator` :math:`A^H`. If `None`, `A.H` is used
-        (it is constructed only once).
+        The :class:`~pymor.operators.block.BlockRowOperator` :math:`A^H`. If `None`, the adjoints
+        of the blocks of `A` are applied via their `apply_adjoint` methods (no adjoint operators
+        are constructed).
     qr_method
         QR method used for the orthonormalization in `A.source`. Either `'shifted_chol_qr'`
         (default) or `'gram_schmidt'`.
@@ -195,12 +198,13 @@ def refine_svd_streaming(A, V, iterations=1, A_adj=None, qr_method="shifted_chol
     assert V in A.source
     assert iterations >= 0
     assert qr_method in ("gram_schmidt", "shifted_chol_qr")
+    blocks = A.blocks[:, 0]
     if A_adj is None:
-        A_adj = A.H
+        adjoint_blocks = [AdjointOperator(op) for op in blocks]
     else:
         assert isinstance(A_adj, BlockRowOperator)
         assert A_adj.source == A.range and A_adj.range == A.source
-    blocks, adjoint_blocks = A.blocks[:, 0], A_adj.blocks[0, :]
+        adjoint_blocks = A_adj.blocks[0, :]
 
     def apply(op, X):
         return apply_blockwise(op, X, block_size=block_size)

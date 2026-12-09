@@ -28,6 +28,7 @@ import scipy.linalg as spla
 from pymor.algorithms.projection import project
 from pymor.core.defaults import defaults
 from pymor.models.iosys import LTIModel
+from pymor.operators.constructions import AdjointOperator
 from pymor.operators.numpy import NumpyMatrixOperator
 from pymor.reductors.era import ERAReductorBase
 
@@ -227,7 +228,18 @@ class GramERAReductorBase(ERAReductorBase):
         self.gramian = HankelGramianOperator(self.hankel, side=side)
         self.side = self.gramian.side
         self.logger.info(f"Using the {self.side} Gramian of dimension {self.gramian.source.dim}.")
-        self.__auto_init(locals())
+        self.num_left = num_left
+        self.num_right = num_right
+        self.hankel_operator_class = hankel_operator_class
+        self.realization = realization
+        self.rank_tol = rank_tol
+        self.refinement_iterations = refinement_iterations
+        self.refinement_oversampling = refinement_oversampling
+        self.refinement_method = refinement_method
+        self.refinement_blocks = refinement_blocks
+        self.refinement_memory = refinement_memory
+        self.qr_method = qr_method
+        self.qr_opts = qr_opts
         self._sv, self._vectors = None, None
         self._double_hankel = None
 
@@ -261,24 +273,26 @@ class GramERAReductorBase(ERAReductorBase):
             return r
         return min(r + self.refinement_oversampling, self.max_order)
 
-    def _hankel_operators(self):
-        """Double precision Hankel operator and its adjoint for refinement and realization."""
+    def _hankel_operator(self):
+        """Double precision Hankel operator for refinement and realization.
+
+        Its adjoint is applied via `apply_adjoint`, which reuses the cached FFT of the operator.
+        """
         if self._double_hankel is None:
             H = self.hankel
             dtype = np.promote_types(H.c.dtype, np.float64)
-            if dtype == H.c.dtype:
-                self._double_hankel = (H, self.gramian.hankel_adjoint)
-            else:
+            if dtype != H.c.dtype:
                 self.logger.info("Building double precision Hankel operator ...")
                 H = H.with_(c=H.c.astype(dtype), r=H.r.astype(dtype))
-                self._double_hankel = (H, H.H)
+            self._double_hankel = H
         return self._double_hankel
 
     def _refine(self, X):
-        H, H_adj = self._hankel_operators()
-        A, A_adj = (H, H_adj) if self.side == "right" else (H_adj, H)
+        H = self._hankel_operator()
         method = self.refinement_method
-        itemsize = np.dtype(np.promote_types(A.c.dtype, np.float64)).itemsize
+        itemsize = np.dtype(np.promote_types(H.c.dtype, np.float64)).itemsize
+        # A^H is applied via apply_adjoint of H (no second FFT)
+        A, A_adj = (H, AdjointOperator(H)) if self.side == "right" else (AdjointOperator(H), H)
         memory = A.range.dim * len(X) * itemsize
         if method == "auto":
             method = "standard" if 2 * memory <= self.refinement_memory else "streaming"
@@ -292,6 +306,8 @@ class GramERAReductorBase(ERAReductorBase):
                     qr_method=self.qr_method,
                     qr_opts=self.qr_opts,
                 )
+            # the row blocks of the left side are those of the Hankel operator H^H itself
+            A = H if self.side == "right" else H.H
             num_outputs = A.c.shape[1]
             num_blocks = self.refinement_blocks or int(np.ceil(3 * memory / self.refinement_memory))
             if num_blocks > num_outputs:
@@ -418,7 +434,7 @@ class GramERAReductorBase(ERAReductorBase):
         All Hankel operators are applied blockwise to bounded numbers of vectors (see
         :func:`~across.pymor.tools.blocking.block_slices`).
         """
-        H, H_adj = self._hankel_operators()
+        H = self._hankel_operator()
         p = H.c.shape[1]
         r = len(X)
         U_head = np.zeros((p, r))
@@ -446,7 +462,7 @@ class GramERAReductorBase(ERAReductorBase):
                     U_head[:, ind], U_last[:, ind] = Y[:p], Y[-p:]
                     Y[:-p] = Y[p:]
                     Y[-p:] = 0
-                    MV[:, ind] = H_adj.apply(H.range.make_array(Y)).to_numpy()
+                    MV[:, ind] = H.apply_adjoint(H.range.make_array(Y)).to_numpy()
                     del Y
             U_head /= sv
             U_last /= sv
@@ -835,7 +851,10 @@ class LanczosERAReductor(GramERAReductorBase):
         )
         assert block_size >= 1
         assert lanczos_tol is None or lanczos_tol >= 0
-        self.__auto_init(locals())
+        self.block_size = block_size
+        self.l = l
+        self.lanczos_tol = lanczos_tol
+        self.maxiter = maxiter
         self._lanczos_state = None
 
     def _compute_gram_eigenpairs(self, r, n):
@@ -983,7 +1002,9 @@ class NystromERAReductor(GramERAReductorBase):
         self.nystrom = RandomizedNystrom(
             self.gramian, power_iterations=power_iterations, qr_method=qr_method, qr_opts=qr_opts
         )
-        self.__auto_init(locals())
+        self.power_iterations = power_iterations
+        self.oversampling = oversampling
+        self.shift_factor = shift_factor
 
     def _num_gram_eigenpairs(self, r):
         if not self.refinement_iterations:

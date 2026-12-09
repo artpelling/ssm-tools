@@ -75,7 +75,11 @@ class _NumbaRandomizedERAReductor(pyMORRandomizedERAReductor):
         super(pyMORRandomizedERAReductor, self).__init__(
             data, sampling_time, force_stability=force_stability, feedthrough=feedthrough
         )
-        self.__auto_init(locals())
+        self.allow_transpose = allow_transpose
+        self.power_iterations = power_iterations
+        self.rrf_args = rrf_args
+        self.num_left = num_left
+        self.num_right = num_right
         if rrf_args is not None and "error_estimator" in rrf_args:
             assert rrf_args["error_estimator"] == "loo", "Only the leave-one-out error estimator is supported."
         if num_left is not None or num_right is not None:

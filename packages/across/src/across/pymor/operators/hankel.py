@@ -11,7 +11,7 @@ to extract their first block row and column.
 import numpy as np
 from pymor.core.cache import CacheableObject, cached
 from pymor.operators.block import BlockColumnOperator
-from pymor.operators.constructions import ConcatenationOperator
+from pymor.operators.constructions import AdjointOperator, ConcatenationOperator
 from pymor.operators.interface import Operator
 from pymor.operators.numpy import NumpyHankelOperator
 
@@ -115,12 +115,18 @@ def hankel_row_blocks(hankel, num_blocks, split="time"):
         g = hankel_sequence(hankel)
         for b, ind in enumerate(np.array_split(np.arange(k), num_blocks)):
             i0, i1 = ind[0], ind[-1] + 1
-            blocks.append(hankel.with_(c=g[i0:i1], r=g[i1 - 1 : i1 - 1 + l], name=f"{hankel.name}_rows_{b}"))
+            blocks.append(
+                hankel.with_(c=g[i0:i1], r=g[i1 - 1 : i1 - 1 + l], name=hankel.name and f"{hankel.name}_rows_{b}")
+            )
     else:
         for b, ind in enumerate(np.array_split(np.arange(p), num_blocks)):
             o0, o1 = ind[0], ind[-1] + 1
-            blocks.append(hankel.with_(c=hankel.c[:, o0:o1], r=hankel.r[:, o0:o1], name=f"{hankel.name}_outputs_{b}"))
-    return BlockColumnOperator(blocks, name=hankel.name + "_row_blocks")
+            blocks.append(
+                hankel.with_(
+                    c=hankel.c[:, o0:o1], r=hankel.r[:, o0:o1], name=hankel.name and f"{hankel.name}_outputs_{b}"
+                )
+            )
+    return BlockColumnOperator(blocks, name=hankel.name and f"{hankel.name}_row_blocks")
 
 
 class HankelGramianOperator(Operator, CacheableObject):
@@ -145,10 +151,10 @@ class HankelGramianOperator(Operator, CacheableObject):
     or left singular vectors of :math:`H`, respectively.
 
     The operator is applied matrix-free as :math:`H^H (H U)` or :math:`H (H^H U)` using the
-    `apply` methods of `hankel` and its adjoint (FFT-based for |NumpyHankelOperator| and
-    :class:`~across.fastoperators.NumbaHankelOperator`). The adjoint Hankel operator is built
-    lazily on first use and only once (see :attr:`hankel_adjoint`). The operator is applied to
-    blocks of at most `block_size` vectors at once (see
+    `apply` and `apply_adjoint` methods of `hankel` (FFT-based for |NumpyHankelOperator| and
+    :class:`~across.fastoperators.NumbaHankelOperator`, which share one cached FFT between both).
+    No adjoint Hankel operator (with its own FFT) is built (see :attr:`hankel_adjoint`). The
+    operator is applied to blocks of at most `block_size` vectors at once (see
     :func:`~across.pymor.tools.blocking.apply_blockwise`), so that the temporaries of the FFT-based
     Hankel applications on the larger side are bounded by a few times `block_size` vectors.
 
@@ -185,10 +191,16 @@ class HankelGramianOperator(Operator, CacheableObject):
         assert block_size is None or block_size >= 1
         if side == "auto":
             side = "right" if hankel.source.dim <= hankel.range.dim else "left"
-        name = name or f"{hankel.name}_gramian_{side}"
-        self.__auto_init(locals())
+        name = name or (hankel.name and f"{hankel.name}_gramian_{side}")
+        self.hankel = hankel
+        self.side = side
+        self.block_size = block_size
+        self.name = name
         self.source = self.range = hankel.source if side == "right" else hankel.range
-        self._hankel_adjoint = self._product = None
+        if side == "right":
+            self._product = ConcatenationOperator((AdjointOperator(hankel), hankel))
+        else:
+            self._product = ConcatenationOperator((hankel, AdjointOperator(hankel)))
 
     @property
     def H(self):
@@ -196,18 +208,15 @@ class HankelGramianOperator(Operator, CacheableObject):
 
     @property
     def hankel_adjoint(self):
-        """The adjoint Hankel operator `hankel.H` (built on first access)."""
-        if self._hankel_adjoint is None:
-            self._hankel_adjoint = self.hankel.H
-        return self._hankel_adjoint
+        """The adjoint of `hankel`, applied via `hankel.apply_adjoint`.
+
+        It is an :class:`~pymor.operators.constructions.AdjointOperator`. Unlike `hankel.H`, it
+        does not store reordered data or compute a second FFT.
+        """
+        return self._product.operators[0 if self.side == "right" else 1]
 
     def apply(self, U, mu=None):
         assert U in self.source
-        if self._product is None:
-            if self.side == "right":
-                self._product = ConcatenationOperator((self.hankel_adjoint, self.hankel))
-            else:
-                self._product = ConcatenationOperator((self.hankel, self.hankel_adjoint))
         return apply_blockwise(self._product, U, block_size=self.block_size)
 
     def apply_adjoint(self, V, mu=None):

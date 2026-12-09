@@ -142,8 +142,7 @@ def test_numba_hankel(numba_hankel, force_stability):
     assert isinstance(H, numba_hankel)
     for side in ("right", "left"):
         G = HankelGramianOperator(H, side=side)
-        assert G._hankel_adjoint is None
-        assert isinstance(G.hankel_adjoint, numba_hankel)
+        assert G.hankel_adjoint.operator is H
         ref = _dense_gramian(markov_hankel_operator(h, force_stability=force_stability), side)
         assert np.abs(G.gramian_matrix() - ref).max() <= 1e-14 * np.abs(ref).max()
         U = G.source.random(3)
@@ -187,3 +186,41 @@ def test_numba_hankel_complex(numba_hankel):
     assert np.abs(H.apply(U).to_numpy() - M @ U.to_numpy()).max() <= 1e-13 * np.abs(M).max()
     G = HankelGramianOperator(H)
     assert np.abs(G.apply(U).to_numpy() - M.conj().T @ M @ U.to_numpy()).max() <= 1e-13 * np.abs(M).max() ** 2
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex128])
+@pytest.mark.parametrize("with_r", [False, True])
+@pytest.mark.parametrize("vec_iscomplex", [False, True])
+def test_numba_hankel_apply_adjoint(numba_hankel, dtype, with_r, vec_iscomplex, monkeypatch):
+    from pymor.operators.numpy import NumpyCirculantOperator
+
+    h = _data(9, 3, 2, iscomplex=np.dtype(dtype).kind == "c").astype(dtype)
+    H = numba_hankel(h[:5], r=h[4:]) if with_r else numba_hankel(h)
+    M = to_matrix(NumpyHankelOperator(h[:5], r=h[4:]) if with_r else NumpyHankelOperator(h), format="dense")
+    V = H.range.random(3, distribution="normal")
+    if vec_iscomplex:
+        V = V + 1j * H.range.random(3, distribution="normal")
+    U = H.source.random(3, distribution="normal")
+
+    # forward and adjoint share one stored FFT; neither H nor pyMOR's untransposed FFT cache is used
+    monkeypatch.setattr(numba_hankel, "H", property(lambda self: pytest.fail("H was called")))
+    monkeypatch.setattr(NumpyCirculantOperator, "_circulant", lambda self: pytest.fail("_circulant was called"))
+    tol = 1e-5 if dtype == np.float32 else 1e-13
+    scale = np.abs(M).max() * 10
+    assert np.abs(H.apply(U).to_numpy() - M @ U.to_numpy()).max() <= tol * scale
+    assert np.abs(H.apply_adjoint(V).to_numpy() - M.conj().T @ V.to_numpy()).max() <= tol * scale
+    assert len(H._circulant._transposed_circulant_cache) == 1
+
+
+@pytest.mark.parametrize("side", ["right", "left"])
+def test_gramian_apply_builds_no_adjoint_operator(numba_hankel, side, monkeypatch):
+    from pymor.operators.numpy import NumpyCirculantOperator
+
+    h = _data(8, 3, 2)
+    H = markov_hankel_operator(h, force_stability=False, operator_class=numba_hankel)
+    G = HankelGramianOperator(H, side=side)
+    ref = _dense_gramian(markov_hankel_operator(h, force_stability=False), side)
+    monkeypatch.setattr(type(H), "H", property(lambda self: pytest.fail("H was called")))
+    monkeypatch.setattr(NumpyCirculantOperator, "__init__", lambda *a, **kw: pytest.fail("new circulant"))
+    U = G.source.random(2)
+    assert np.abs(G.apply(U).to_numpy() - ref @ U.to_numpy()).max() <= 1e-13 * np.abs(ref).max()

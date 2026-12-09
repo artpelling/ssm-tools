@@ -39,6 +39,37 @@ class NumbaCirculantOperator(NumpyCirculantOperator):
         return y
 
     @staticmethod
+    @nb.njit(
+        [
+            nb.float32[:, ::1](
+                nb.int64, nb.int64, nb.int64, nb.int64, nb.float32[:, ::1], nb.float32[:, ::1], nb.complex64[:, :, ::1]
+            ),
+            nb.float64[:, ::1](
+                nb.int64, nb.int64, nb.int64, nb.int64, nb.float64[:, ::1], nb.float64[:, ::1], nb.complex128[:, :, ::1]
+            ),
+            nb.float32[::1, :](
+                nb.int64, nb.int64, nb.int64, nb.int64, nb.float32[::1, :], nb.float32[::1, :], nb.complex64[:, :, ::1]
+            ),
+            nb.float64[::1, :](
+                nb.int64, nb.int64, nb.int64, nb.int64, nb.float64[::1, :], nb.float64[::1, :], nb.complex128[:, :, ::1]
+            ),
+        ],
+        parallel=True,
+        fastmath=True,
+        cache=True,
+    )
+    def _real_ops_adjoint(m, p, n, d, vec, y, C):
+        # the adjoint uses the same array C (shape (m, p, nf)) and contracts over its second index
+        dim = d // m
+        for i in range(p):
+            x = vec[i::p]
+            X = rfft(x, axis=0)
+            for j in nb.prange(m):
+                Y = X * np.conj(C[j, i]).reshape(-1, 1)
+                y[j::m] += irfft(Y, n=n, axis=0)[:dim]
+        return y
+
+    @staticmethod
     def _complex_ops(m, p, n, d, vec, y, C):
         for j in range(m):
             x = vec[j::m]
@@ -49,8 +80,21 @@ class NumbaCirculantOperator(NumpyCirculantOperator):
                 y[i::p] += Y[: d // p]
         return y
 
+    @staticmethod
+    def _complex_ops_adjoint(m, p, n, d, vec, y, C):
+        for i in range(p):
+            x = vec[i::p]
+            X = fft(x, axis=0)
+            for j in range(m):
+                Y = X * C[j, i].conj().reshape(-1, 1)
+                Y = ifft(Y, axis=0, overwrite_x=True)
+                y[j::m] += Y[: d // m]
+        return y
+
     def _transposed_circulant(self, dtype):
-        # the transposed circulant is cached per dtype (the untransposed one is not stored)
+        # The FFT is stored once per dtype in the transposed contiguous layout (m, p, nf) used by
+        # the kernels of both the forward and the adjoint matvec. pyMOR's untransposed cache
+        # `_circulant` is never filled.
         cache = self.__dict__.setdefault("_transposed_circulant_cache", {})
         dtype = np.dtype(dtype)
         if dtype not in cache:
@@ -58,10 +102,10 @@ class NumbaCirculantOperator(NumpyCirculantOperator):
             cache[dtype] = np.ascontiguousarray(C.T, dtype=dtype)
         return cache[dtype]
 
-    def _circular_matvec(self, vec, output_dim=None):
+    def _circular_matvec(self, vec, output_dim=None, adjoint=False):
         n, p, m = self._arr.shape
-        s, k = vec.shape
-        d = self.range.dim if output_dim is None else output_dim
+        k = vec.shape[1]
+        d = (self.source.dim if adjoint else self.range.dim) if output_dim is None else output_dim
         order = "F" if vec.flags.f_contiguous and not vec.flags.c_contiguous else "C"
         vec = np.asfortranarray(vec) if order == "F" else np.ascontiguousarray(vec)
 
@@ -71,15 +115,16 @@ class NumbaCirculantOperator(NumpyCirculantOperator):
 
         dtype = np.promote_types(self._arr.dtype, vec.dtype)
         cdtype = np.complex64 if dtype == np.float32 else np.complex128
+        C = self._transposed_circulant(cdtype)
         if ismixed:
-            C = self._circulant()
-            l = s // m - C.shape[0] + 1
-            C = np.concatenate([C, C[1:l].conj()[::-1]])
-            C = np.ascontiguousarray(C.T, dtype=cdtype)
-        else:
-            C = self._transposed_circulant(cdtype)
+            # temporary full spectrum from the stored half spectrum
+            C = np.concatenate([C, C[..., 1 : n - C.shape[-1] + 1].conj()[..., ::-1]], axis=-1)
         y = np.zeros((d, k), dtype=dtype, order=order)
-        return self._real_ops(m, p, n, d, vec, y, C) if isreal else self._complex_ops(m, p, n, d, vec, y, C)
+        if isreal:
+            ops = self._real_ops_adjoint if adjoint else self._real_ops
+        else:
+            ops = self._complex_ops_adjoint if adjoint else self._complex_ops
+        return ops(m, p, n, d, vec, y, C)
 
 
 class NumbaHankelOperator(NumpyHankelOperator):
@@ -90,7 +135,9 @@ class NumbaHankelOperator(NumpyHankelOperator):
         z = int(np.isrealobj(self.c) and np.isrealobj(self.r) and n % 2)
         h = np.concatenate((self.c, self.r[1:], np.zeros([z, *self.c.shape[1:]], dtype=c.dtype)))
         shift = n // 2 + int(np.ceil((k - l) / 2)) + (n % 2) + z
-        self._circulant = NumbaCirculantOperator(np.roll(h, shift, axis=0), name=self.name + " (implicit circulant)")
+        self._circulant = NumbaCirculantOperator(
+            np.roll(h, shift, axis=0), name=self.name and f"{self.name} (implicit circulant)"
+        )
 
     def to_scipy_linear_operator(self):
         def matvec(x):

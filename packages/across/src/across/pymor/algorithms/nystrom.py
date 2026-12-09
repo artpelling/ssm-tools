@@ -71,7 +71,11 @@ class RandomizedNystrom(BasicObject):
         assert A.source == A.range
         assert power_iterations >= 0
         assert qr_method in ("gram_schmidt", "shifted_chol_qr")
-        self.__auto_init(locals())
+        self.A = A
+        self.power_iterations = power_iterations
+        self.iscomplex = iscomplex
+        self.qr_method = qr_method
+        self.qr_opts = qr_opts
         self.Omega = A.source.empty()  # the drawn test vectors
         self.Q = [A.source.empty() for _ in range(power_iterations + 1)]  # orthonormal bases of A^i Omega
         self.Y = A.source.empty()  # the sketch A Q[-1]
