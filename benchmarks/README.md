@@ -80,6 +80,22 @@ uv run figures --preset full --no-show
 `make plan` also writes its output to `generated/plan.log`, which the live overview uses for the
 planned configurations.
 
+### SRIRACHA SRA1 full plane (`sra1` preset, 256 GB machine)
+
+The `sra1` preset reduces the full SRA1 plane (4096 sources x 64 receivers, 32 kHz) truncated to
+the first 12000 samples, with `nystrom-q0`, `nystrom-q1`, `rera-q1`, `lanczos`, `nystrom-q2` (in
+this order) at orders 10 ... 2000, 40 threads, a 200 GB budget (for a 256 GB machine) and 24 h
+per run. irdl provides full planes only as SOFA files merged from the four quadrant Splits
+(`output_format="sofa"`, created once in `IRDL_CACHE_DIR`); only the leading 12000 samples are
+read from it. The runs go into `generated/data/runs/sriracha-SRA1-n12000/`, next to the full
+sweep, so `make figures`/`make overview` include them.
+
+```sh
+export IRDL_CACHE_DIR=/path/to/large/disk/irdl   # also holds the merged SRA1 SOFA file (float64, up to 34 GB)
+make plan-sra1       # predicted memory/time, writes generated/plan-sra1.log (downloads and merges SRA1)
+make results-sra1    # run (resumable), then summary and figures of generated/data
+```
+
 ### Live overview on a laptop while the sweep runs remotely
 
 ```sh
@@ -92,7 +108,7 @@ make overview BIGBOX=user@host REMOTE_DIR=/data/ssm-tools/benchmarks
 ssh host `$(BIGBOX)` (default `bigbox`, `REMOTE_DIR` defaults to `~/ssm-tools/benchmarks`) into the
 local `generated/data/runs/` with `rsync -az` (incremental, local files are never deleted), and
 `plan.log` (`$(REMOTE_DIR)/plan.log` or `$(REMOTE_DIR)/generated/plan.log`) if present.
-`uv run overview [--preset {sanity,full}] [--plan FILE] [--no-show]` reads all run files directly
+`uv run overview [--preset {sanity,full,sra1}] [--plan FILE ...] [--no-show]` (default plans: all `plan*.log`) reads all run files directly
 (no summary step needed; missing, failed and running configurations are fine) and writes
 `generated/figures/overview.pdf` (and `overview.png` of page 1): page 1 is a method x order status
 grid per case (ok/oom/timeout/killed/error, running = log without result, pending = planned in

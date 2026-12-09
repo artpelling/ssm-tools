@@ -4,8 +4,9 @@ import json
 import os
 from pathlib import Path
 
-# output roots of the presets, kept apart so that sanity checks never mix with real results
-OUTPUT_ROOTS = {"full": Path("generated"), "sanity": Path("generated/sanity")}
+# output roots of the presets, kept apart so that sanity checks never mix with real results; the
+# sra1 preset adds its (differently named) case to the results of the full preset
+OUTPUT_ROOTS = {"full": Path("generated"), "sra1": Path("generated"), "sanity": Path("generated/sanity")}
 PRESETS = tuple(OUTPUT_ROOTS)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,7 +52,8 @@ class OutputPaths:
     def __init__(self, preset):
         root = OUTPUT_ROOTS[preset]
         self.runs = root / "data" / "runs"
-        self.stamp = self.runs / ".complete"
+        # one completion stamp per preset (Makefile targets), also if presets share a directory
+        self.stamp = self.runs / (".complete" if preset in ("full", "sanity") else f".complete-{preset}")
         self.summary = root / "data" / "summary.csv"
         self.sv_errors = root / "data" / "sv-errors.npz"
         self.figures = root / "figures"

@@ -6,6 +6,9 @@ There are two presets, which write to separate output directories (see `src.util
   5, 10, 20, 2 threads, 4 GB budget. Finishes in a few minutes on a laptop.
 - `full`: all MIRACLE and SRIRACHA scenarios, orders up to 2000, 40 threads, 120 GB budget. Heavy;
   only for the benchmark machine.
+- `sra1`: the SRIRACHA SRA1 full plane (4096 sources, 64 receivers) truncated to 12000 samples,
+  five methods, orders up to 2000, 40 threads, 200 GB budget (for a 256 GB machine), 24 h per
+  run. Writes to the output directory of `full` (its case `sriracha-SRA1-n12000` is distinct).
 
 Options given explicitly override the values of the preset.
 
@@ -73,6 +76,18 @@ PRESET_OPTIONS = {
         "max_receivers": None,
         "max_samples": None,
     },
+    "sra1": {
+        "datasets": ("sriracha",),
+        "scenarios": ("SRA1",),
+        "methods": ("nystrom-q0", "nystrom-q1", "rera-q1", "lanczos", "nystrom-q2"),
+        "orders": (10, 20, 50, 100, 200, 500, 1000, 2000),
+        "threads": 40,
+        "memory_budget": 200,
+        "timeout": 24,
+        "max_sources": None,
+        "max_receivers": None,
+        "max_samples": 12000,
+    },
 }
 MIN_AVAILABLE_GB = 2
 POLL_SECONDS = 0.5
@@ -84,7 +99,8 @@ def parse_args(description):
         "--preset",
         choices=PRESETS,
         default="sanity",
-        help="'sanity' (default): tiny quick checks; 'full': heavy sweep for the benchmark machine",
+        help="'sanity' (default): tiny quick checks; 'full': heavy sweep for the benchmark machine; "
+        "'sra1': SRIRACHA SRA1 full plane, 12000 samples (256 GB machine)",
     )
     parser.add_argument("--datasets", nargs="+", choices=tuple(DATASETS))
     parser.add_argument("--scenarios", nargs="+", help="scenarios to run (default: all of the data sets)")

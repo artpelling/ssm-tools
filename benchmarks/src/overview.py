@@ -3,8 +3,8 @@
 Page 1 shows the status of all configurations, then one page per case shows reduce time, peak
 memory, impulse response error, singular value error, spectral radius and phase times against
 the order. Missing, failed and partial results are tolerated, so this can be run at any time
-during the sweep (e.g. after `make sync`). Planned configurations are read from `plan.log` (the
-output of `make plan`) in the output root of the preset, if it exists.
+during the sweep (e.g. after `make sync`). Planned configurations are read from all `plan*.log`
+(the output of `make plan` and `make plan-sra1`) in the output root of the preset, if they exist.
 """
 
 import re
@@ -270,13 +270,17 @@ def plot_phases(axis, ok_runs):
 def main():
     parser = ArgumentParser(description="Plot a live overview of the benchmark runs (multi-page PDF).")
     parser.add_argument("--preset", choices=PRESETS, default="sanity", help="results to plot")
-    parser.add_argument("--plan", type=Path, help="output of `make plan` (default: plan.log in the output root)")
+    parser.add_argument(
+        "--plan", type=Path, nargs="+", help="output of `make plan` (default: plan*.log in the output root)"
+    )
     parser.add_argument("--no-show", action="store_true")
     args = parser.parse_args()
 
     paths = OutputPaths(args.preset)
     runs, running = load_results(paths.runs)
-    plan = load_plan(args.plan or OUTPUT_ROOTS[args.preset] / "plan.log")
+    plan = {}
+    for path in args.plan or sorted(OUTPUT_ROOTS[args.preset].glob("plan*.log")):
+        plan.update(load_plan(path))
     status = status_table(runs, running, plan)
     cases = sorted({case for case, _, _ in status})
     header = f"{progress(status)}  |  {datetime.now():%Y-%m-%d %H:%M}"
