@@ -37,6 +37,7 @@ override-dependencies = [
 across = { path = "../packages/across", editable = true }
 # same pyMOR branch as the ssm-tools workspace
 pymor = { git = "https://github.com/pymor/pymor", branch = "improve-circulant-adjoint" }
+irdl = { git = "https://github.com/artpelling/irdl", branch = "main" }
 
 [tool.ruff]
 extend = "../pyproject.toml"
