@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "sys_platform == 'linux'",
@@ -33,7 +33,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "pyfar", git = "https://github.com/pyfar/pyfar?rev=6a365b807886a8636c1f4b9e001d4ca83d0c2471" },
-    { name = "pymor", git = "https://github.com/pymor/pymor.git?rev=fix-hankel-operator" },
+    { name = "pymor", git = "https://github.com/pymor/pymor?branch=improve-circulant-adjoint" },
     { name = "rocket-fft" },
 ]
 
@@ -985,7 +985,7 @@ wheels = [
 [[package]]
 name = "pymor"
 version = "2026.2.0.dev0"
-source = { git = "https://github.com/pymor/pymor.git?rev=fix-hankel-operator#8ba1b0d7b8b064acb243c32b04e5e2af5d314f15" }
+source = { git = "https://github.com/pymor/pymor?branch=improve-circulant-adjoint#6ce822a95fc49e23169df3b61a6fb322f3b654b9" }
 dependencies = [
     { name = "cyclopts" },
     { name = "diskcache" },
